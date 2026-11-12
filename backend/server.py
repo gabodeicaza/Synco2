@@ -17524,24 +17524,72 @@ def _imagenes_nombre_seguro(txt: str, largo: int = 60) -> str:
     return (limpio or "sin_nombre")[:largo]
 
 
-async def _imagenes_reportes(pid: str, ini: datetime, fin: datetime) -> list:
+async def _imagenes_reportes(pid: str, ini: datetime, fin: datetime, ubicacion: Optional[str] = None) -> list:
     """Metadatos (sin las fotos) de los reportes del periodo que tienen fotos,
-    ordenados por nodo y luego por fecha."""
+    ordenados por nodo y luego por fecha. Con `ubicacion` (id de nodo) solo los
+    reportes de ese nodo o de cualquiera de sus descendientes."""
     proj = {"_id": 0, "id": 1, "title": 1, "created_at": 1, "node_id": 1, "node_path_names": 1,
             "area_name": 1, "captured_by_name": 1, "actividades": 1, "observaciones": 1,
             "incidencias": 1, "photo_captions": 1, "measurement_value": 1,
             "n": {"$size": {"$ifNull": ["$images", []]}}}
+    match = {"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}, "images.0": {"$exists": True}}
+    if ubicacion:
+        match["$or"] = [{"node_id": ubicacion}, {"node_path_ids": ubicacion}]
     reps = await db.reports.aggregate([
-        {"$match": {"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}, "images.0": {"$exists": True}}},
+        {"$match": match},
         {"$project": proj},
     ]).to_list(length=20000)
     reps.sort(key=lambda r: (" › ".join(r.get("node_path_names") or []).lower(), r.get("created_at") or datetime.min))
     return reps
 
 
+@api.get("/projects/{pid}/imagenes/ubicaciones")
+async def list_imagenes_ubicaciones(
+    pid: str, desde: str, hasta: str,
+    user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB, ROLE_JEFE)),
+):
+    """Ubicaciones (nodos de primer nivel: estaciones / intertramos) que tienen fotos
+    en el periodo, con su número de fotos, en el orden por números del nombre
+    (C40, S41... C52). Alimenta el filtro del hub de imágenes."""
+    proyecto = await ensure_project_access(user, pid)
+    ini, fin = _imagenes_rango(desde, hasta, proyecto)
+    nodos = await db.location_nodes.find(
+        {"project_id": pid}, {"_id": 0, "id": 1, "name": 1, "order": 1, "depth": 1, "parent_id": 1},
+    ).to_list(length=20000)
+    por_id = {n["id"]: n for n in nodos}
+
+    def _ubicacion_de(nid):
+        """Ancestro de profundidad 1 del nodo (o el propio nodo si ya lo es)."""
+        n, saltos = por_id.get(nid), 0
+        while n is not None and saltos < 50:
+            if n.get("depth") == 1:
+                return n
+            n = por_id.get(n.get("parent_id"))
+            saltos += 1
+        return None
+
+    reps = await _imagenes_reportes(pid, ini, fin)
+    conteo: Dict[str, int] = {}
+    sin_ubicacion = 0
+    for r in reps:
+        n_fotos = int(r.get("n") or 0)
+        u = _ubicacion_de(r.get("node_id"))
+        if u is None:
+            sin_ubicacion += n_fotos
+        else:
+            conteo[u["id"]] = conteo.get(u["id"], 0) + n_fotos
+    items = [
+        {"id": uid, "nombre": por_id[uid].get("name") or "", "n_fotos": c}
+        for uid, c in conteo.items()
+    ]
+    items.sort(key=lambda it: _nodo_key(por_id[it["id"]]))
+    return {"items": items, "total": sum(conteo.values()) + sin_ubicacion}
+
+
 @api.get("/projects/{pid}/imagenes")
 async def list_imagenes_hub(
     pid: str, desde: str, hasta: str, skip: int = 0, limit: int = 60,
+    ubicacion: Optional[str] = None,
     user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB, ROLE_JEFE)),
 ):
     """Fotos de los reportes entre `desde` y `hasta` (inclusivos, zona del proyecto),
@@ -17549,7 +17597,7 @@ async def list_imagenes_hub(
     proyecto = await ensure_project_access(user, pid)
     ini, fin = _imagenes_rango(desde, hasta, proyecto)
     zona = zona_proyecto(proyecto)
-    reps = await _imagenes_reportes(pid, ini, fin)
+    reps = await _imagenes_reportes(pid, ini, fin, ubicacion)
     total = sum(int(r.get("n") or 0) for r in reps)
     safe_skip, safe_limit = max(0, int(skip)), max(1, min(int(limit), 120))
 
@@ -17601,7 +17649,7 @@ async def list_imagenes_hub(
 
 @api.get("/projects/{pid}/imagenes/zip")
 async def export_imagenes_zip(
-    pid: str, desde: str, hasta: str,
+    pid: str, desde: str, hasta: str, ubicacion: Optional[str] = None,
     user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB, ROLE_JEFE)),
 ):
     """ZIP con todas las fotos del periodo, en una carpeta por nodo y a tamaño completo."""
@@ -17610,7 +17658,7 @@ async def export_imagenes_zip(
     proyecto = await ensure_project_access(user, pid)
     ini, fin = _imagenes_rango(desde, hasta, proyecto)
     zona = zona_proyecto(proyecto)
-    reps = await _imagenes_reportes(pid, ini, fin)
+    reps = await _imagenes_reportes(pid, ini, fin, ubicacion)
     if not reps:
         raise HTTPException(404, "No hay imágenes en ese periodo")
     buf = io.BytesIO()

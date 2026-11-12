@@ -10,7 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { api, ImagenHub } from '@/src/api';
+import { api, ImagenHub, ImagenUbicacion } from '@/src/api';
 import { useAuth } from '@/src/auth-context';
 import { colors, contrastText, radius, spacing } from '@/src/theme';
 import { homeRouteForRole } from '@/src/utils/roles';
@@ -50,6 +50,10 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
   const [filtro, setFiltro] = useState<FiltroRapido>('semana');
   const [rangoOpen, setRangoOpen] = useState(false);
 
+  // Filtro por ubicación (estación / intertramo): null = todas.
+  const [ubicaciones, setUbicaciones] = useState<ImagenUbicacion[]>([]);
+  const [ubicacion, setUbicacion] = useState<string | null>(null);
+
   const [items, setItems] = useState<ImagenHub[]>([]);
   const [total, setTotal] = useState(0);
   const [hayMas, setHayMas] = useState(false);
@@ -66,11 +70,25 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     api.getProject(projectId).then((p) => setColor(p.color_institucional || p.color_tema || null)).catch(() => {});
   }, [projectId]);
 
+  // Ubicaciones con fotos en el periodo (para los chips del filtro).
+  useEffect(() => {
+    let vivo = true;
+    api.listImagenesUbicaciones(projectId, rango.desde, rango.hasta)
+      .then((r) => {
+        if (!vivo) return;
+        setUbicaciones(r.items);
+        // Si la ubicación elegida ya no tiene fotos en este periodo, volver a "Todas".
+        setUbicacion((u) => (u && !r.items.some((x) => x.id === u) ? null : u));
+      })
+      .catch(() => { if (vivo) setUbicaciones([]); });
+    return () => { vivo = false; };
+  }, [projectId, rango.desde, rango.hasta]);
+
   const cargar = useCallback(async () => {
     setCargando(true);
     setError(null);
     try {
-      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, 0, PAGINA);
+      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, 0, PAGINA, ubicacion);
       setItems(r.items);
       setTotal(r.total);
       setHayMas(r.has_more);
@@ -82,7 +100,7 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     } finally {
       setCargando(false);
     }
-  }, [projectId, rango.desde, rango.hasta]);
+  }, [projectId, rango.desde, rango.hasta, ubicacion]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
@@ -90,7 +108,7 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     if (cargandoMas || !hayMas) return;
     setCargandoMas(true);
     try {
-      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, items.length, PAGINA);
+      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, items.length, PAGINA, ubicacion);
       setItems((prev) => [...prev, ...r.items]);
       setTotal(r.total);
       setHayMas(r.has_more);
@@ -119,7 +137,7 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     if (descargando) return;
     setDescargando(true);
     try {
-      const { blob, filename } = await api.downloadImagenesZip(projectId, rango.desde, rango.hasta);
+      const { blob, filename } = await api.downloadImagenesZip(projectId, rango.desde, rango.hasta, ubicacion);
       await downloadBlob(blob, filename, 'application/zip');
     } catch (e: any) {
       Alert.alert('No se pudo descargar', e?.message || 'Intenta de nuevo');
@@ -178,6 +196,35 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
           <Text style={[styles.chipTxt, { color: textoHeader }]} numberOfLines={1}>{periodo}</Text>
         </Pressable>
       </View>
+
+      {ubicaciones.length > 0 ? (
+        <View style={styles.ubicBar}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.ubicRow}>
+            <Pressable
+              accessibilityRole="button" accessibilityLabel="Mostrar fotos de todas las ubicaciones"
+              onPress={() => setUbicacion(null)}
+              style={[styles.ubicChip, ubicacion === null && { backgroundColor: acento, borderColor: acento }]}
+            >
+              <Text style={[styles.ubicTxt, ubicacion === null && { color: textoHeader }]}>Todas</Text>
+            </Pressable>
+            {ubicaciones.map((u) => {
+              const activa = ubicacion === u.id;
+              return (
+                <Pressable
+                  accessibilityRole="button" key={u.id}
+                  accessibilityLabel={`Filtrar por ubicación ${u.nombre}`}
+                  onPress={() => setUbicacion(activa ? null : u.id)}
+                  style={[styles.ubicChip, activa && { backgroundColor: acento, borderColor: acento }]}
+                >
+                  <Text style={[styles.ubicTxt, activa && { color: textoHeader }]} numberOfLines={1}>
+                    {u.nombre} · {u.n_fotos}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
 
       {cargando ? (
         <View style={styles.center}><ActivityIndicator color={colors.primary} /></View>
@@ -307,6 +354,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start',
     paddingHorizontal: 10, paddingVertical: 6, borderRadius: radius.md, marginTop: spacing.xs, maxWidth: '100%',
   },
+  ubicBar: { backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
+  ubicRow: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm, gap: 6, alignItems: 'center' },
+  ubicChip: {
+    paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1,
+    borderColor: colors.border, backgroundColor: colors.surface, maxWidth: 220,
+  },
+  ubicTxt: { fontSize: 12, fontWeight: '700', color: colors.text },
   descargaBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm, padding: spacing.lg },
   errorTxt: { color: colors.error, fontSize: 13, fontWeight: '600', textAlign: 'center' },
