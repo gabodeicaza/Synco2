@@ -33258,6 +33258,11 @@ async def export_reports_pptx(
                 for li, (lbl, val) in enumerate(lineas):
                     par = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
                     par.space_after = Pt(6)
+                    par.alignment = PP_ALIGN.JUSTIFY
+                    r0 = par.add_run()
+                    r0.text = "•  "
+                    r0.font.size = Pt(f_body)
+                    r0.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
                     r1 = par.add_run()
                     r1.text = lbl + " "
                     r1.font.size = Pt(f_body)
@@ -33289,6 +33294,7 @@ async def export_reports_pptx(
                             _wf_rect(sl, x + lw, ty, vw * 2, row_h, fill_rgb=WF_WHITE_RGB,
                                      line_rgb=BRAND_RGB, line_pt=0.5)
                             add_text(sl, x + lw, ty, vw * 2, row_h, v1, size=f_tbl,
+                                     bold=(lbl == "Monto con IVA"),
                                      color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
                         else:
                             _wf_rect(sl, x + lw, ty, vw, row_h, fill_rgb=WF_WHITE_RGB,
@@ -33300,6 +33306,10 @@ async def export_reports_pptx(
                             add_text(sl, x + lw + vw, ty, vw, row_h, v2, size=f_tbl,
                                      color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
                         ty += row_h
+            if len(bloques) > 1:
+                # Línea vertical que separa OBRA de SUPERVISIÓN, como en el informe de referencia.
+                _wf_rect(sl, margin + col_w + int(gap / 2), TOP_MARGIN, Cm(0.03), SH - TOP_MARGIN - BOTTOM_MARGIN,
+                         fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.25)
 
         # ===== SLIDE RESUMEN DE AVANCE (hasta arriba, tras la portada) =====
         # SOLO la tabla ACTIVIDAD / AVANCE con el % final (Total) de cada
