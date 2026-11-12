@@ -3494,28 +3494,55 @@ def _dd(v) -> Decimal:
     return Decimal(str(v if v is not None else 0))
 
 
-def _dirac_bloque_contrato(data: dict) -> Optional[dict]:
+_DIRAC_IVA_TASA = Decimal("0.16")
+
+
+def _dirac_supervision_dc(c: dict, proj: Optional[dict] = None) -> dict:
+    """Campos del bloque SUPERVISIÓN de `datos_contrato` a partir del contrato de Dirac, con el
+    mismo formato de la diapositiva "DATOS DE CONTRATO": objeto, empresa, contrato, ubicación,
+    periodo, Monto, IVA (16%), Monto con IVA y Anticipo. Lo que Dirac no trae (ubicación, % de
+    anticipo) se toma de lo capturado a mano en Datos de contrato > Supervisión (o, para la
+    ubicación, de la obra: es la misma línea). Lo capturado a mano que Dirac no maneja
+    (superintendente, servicio, residente...) se conserva."""
+    dc_prev = _sanitize_datos_contrato((proj or {}).get("datos_contrato"))
+    manual = dict(dc_prev.get("supervision") or {})
+    obra = dc_prev.get("obra") or {}
+    sup = {k: v for k, v in manual.items() if k in _DATOS_CONTRATO_SOLO_FICHA}
+    sup["objeto"] = str(c.get("obra") or manual.get("objeto") or "")
+    sup["empresa"] = str(c.get("contratista") or manual.get("empresa") or "")
+    sup["contrato"] = str(c.get("id_contrato") or manual.get("contrato") or "")
+    ubic = c.get("ubicacion") or c.get("lugar") or manual.get("ubicacion") or obra.get("ubicacion")
+    if ubic:
+        sup["ubicacion"] = str(ubic)
+    sup["inicio"] = _fmt_iso_dmy(c.get("fecha_inicio")) if c.get("fecha_inicio") else manual.get("inicio", "")
+    sup["fin"] = _fmt_iso_dmy(c.get("fecha_final")) if c.get("fecha_final") else manual.get("fin", "")
+    if c.get("importe"):
+        monto = _dd(c["importe"])
+        iva = _dd(c["iva"]) if c.get("iva") else (monto * _DIRAC_IVA_TASA).quantize(Decimal("0.01"))
+        sup["monto"] = _money_fmt(monto)
+        sup["iva"] = _money_fmt(iva)
+        sup["monto_con_iva"] = _money_fmt(
+            _dd(c["importe_con_iva"]) if c.get("importe_con_iva") else monto + iva)
+    if c.get("anticipo"):
+        sup["anticipo"] = _money_fmt(_dd(c["anticipo"]))
+        pct = c.get("porcentaje_anticipo") or c.get("anticipo_porcentaje")
+        if pct:
+            sup["anticipo_label"] = f"Anticipo ({_dd(pct).normalize():f}%)"
+        elif manual.get("anticipo_label"):
+            sup["anticipo_label"] = manual["anticipo_label"]
+    return {k: v for k, v in sup.items() if v}
+
+
+def _dirac_bloque_contrato(data: dict, proj: Optional[dict] = None) -> Optional[dict]:
     """Bloque SUPERVISIÓN de la hoja "DATOS DE CONTRATO" con los datos del contrato en Dirac."""
     c = data.get("contrato") or {}
     if not c:
         return None
-    lineas = []
-    if c.get("obra"):
-        lineas.append(("SUPERVISIÓN:", f"\u201c{c['obra']}\u201d."))
-    if c.get("contratista"):
-        lineas.append(("EMPRESA:", str(c["contratista"]).upper()))
-    if c.get("id_contrato"):
-        lineas.append(("CONTRATO:", str(c["id_contrato"])))
-    if c.get("cliente"):
-        lineas.append(("CLIENTE:", str(c["cliente"]).upper()))
-    filas = []
-    if c.get("fecha_inicio") or c.get("fecha_final"):
-        filas.append(("Periodo de ejecución", _fmt_iso_dmy(c.get("fecha_inicio")), _fmt_iso_dmy(c.get("fecha_final")), False))
-    if c.get("importe"):
-        filas.append(("Monto", _money_fmt(_dd(c["importe"])), "", True))
-    if c.get("anticipo"):
-        filas.append(("Anticipo", _money_fmt(_dd(c["anticipo"])), "", True))
-    return {"etiqueta": "SUPERVISIÓN", "lineas": lineas, "filas": filas}
+    sup = _dirac_supervision_dc(c, proj)
+    for b in _contrato_bloques({"datos_contrato": {"supervision": sup}}):
+        if b["etiqueta"] == "SUPERVISIÓN":
+            return b
+    return None
 
 
 async def _proj_con_dirac(proj: dict) -> dict:
@@ -3526,18 +3553,8 @@ async def _proj_con_dirac(proj: dict) -> dict:
     dd = await _dirac_supervision(pid, proj) if pid else None
     if not dd or not (dd.get("contrato") or {}):
         return proj
-    c = dd["contrato"]
-    sup = {
-        "objeto": str(c.get("obra") or ""), "empresa": str(c.get("contratista") or ""),
-        "contrato": str(c.get("id_contrato") or ""),
-        "inicio": _fmt_iso_dmy(c.get("fecha_inicio")) if c.get("fecha_inicio") else "",
-        "fin": _fmt_iso_dmy(c.get("fecha_final")) if c.get("fecha_final") else "",
-        "monto": _money_fmt(_dd(c["importe"])) if c.get("importe") else "",
-    }
-    if c.get("anticipo"):
-        sup["anticipo"] = _money_fmt(_dd(c["anticipo"]))
     dc = dict(proj.get("datos_contrato") or {})
-    dc["supervision"] = sup
+    dc["supervision"] = _dirac_supervision_dc(dd["contrato"], proj)
     return {**proj, "datos_contrato": dc}
 
 
@@ -12056,7 +12073,7 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
         contrato_bloques = _contrato_bloques(proj)
         _dirac_pres = await _dirac_supervision(pid, proj)
         if _dirac_pres:
-            _blq_sup = _dirac_bloque_contrato(_dirac_pres)
+            _blq_sup = _dirac_bloque_contrato(_dirac_pres, proj)
             if _blq_sup:
                 contrato_bloques = [b_ for b_ in contrato_bloques if b_.get("etiqueta") != "SUPERVISIÓN"] + [_blq_sup]
         estimaciones_bloques = _estimaciones_con_dirac(
