@@ -145,7 +145,7 @@ def test_impresion_ordena_frentes_con_postes_y_sin_actividad():
     nodes = {
         "r": {"id": "r", "name": "Linea", "depth": 0},
         "e1": {"id": "e1", "name": "Estacion 1", "depth": 1, "parent_id": "r"},
-        "i12": {"id": "i12", "name": "Intertramo 1-2", "depth": 1, "parent_id": "r"},
+        "i12": {"id": "i12", "name": "Intertramo 1-2", "depth": 1, "parent_id": "r", "tipo_nodo": "intertramo"},
         "e2": {"id": "e2", "name": "Estacion 2", "depth": 1, "parent_id": "r"},
         "c08": {"id": "c08", "name": "C-08", "depth": 2, "parent_id": "i12"},
     }

@@ -35663,8 +35663,12 @@ def _actividades_resumen_por_frente(items: list, nodes_by_id: dict, solo_general
                         for nid, lns in sorted(por_frente.get(f["id"], []),
                                                key=lambda x: (x[0] != f["id"], _orden(nodes_by_id[x[0]]))):
                             if nid != f["id"]:
-                                nm = nodes_by_id[nid].get("name") or ""
-                                lineas.append(ACT_SUBTITULO + (nm if nm.lower().startswith("poste") else f"POSTE {nm}"))
+                                nodo_ = nodes_by_id[nid]
+                                nm = nodo_.get("name") or ""
+                                # "POSTE" solo si cuelga de un Intertramo (así se
+                                # llaman esos hijos); si no, el nombre tal cual.
+                                es_poste = (nodes_by_id.get(nodo_.get("parent_id")) or {}).get("tipo_nodo") == "intertramo"
+                                lineas.append(ACT_SUBTITULO + (f"POSTE {nm}" if es_poste and not nm.lower().startswith("poste") else nm))
                             lineas.extend(lns)
                         bloques.append({"titulo": f.get("name") or "—", "lineas": lineas or ["Sin actividad"]})
                 bloques.extend(sueltos)
@@ -35805,8 +35809,8 @@ async def list_actividades_generales(
 RESUMEN_IA_UBICACION_SYSTEM = (
     "Eres un asistente de supervisión de obra. Recibes, por ubicación (nodo), la lista de actividades "
     "reportadas en campo. Para CADA ubicación redacta de 1 a 4 viñetas cortas en español (cada una una "
-    "frase nominal tipo informe de obra: \"Colocación de acero en zapata ZM-01.\", \"Armado de columnas en "
-    "pila 12 y 23.\"), en tono técnico-neutro y sin sujeto. Usa SOLO la información dada: no inventes cifras, "
+    "frase nominal de informe de obra, que empiece con el sustantivo de la acción —p. ej. \"Colocación de …\", "
+    "\"Armado de …\"— y conserve los identificadores del texto original), en tono técnico-neutro y sin sujeto. Usa SOLO la información dada: no inventes cifras, "
     "avances ni fechas. Agrupa actividades repetidas o similares en una sola viñeta. No repitas el nombre de "
     "la ubicación. Responde ÚNICAMENTE un objeto JSON cuyas llaves sean las claves recibidas y cuyos valores "
     "sean un arreglo de cadenas (una por viñeta, texto plano, sin símbolos de viñeta ni markdown)."
