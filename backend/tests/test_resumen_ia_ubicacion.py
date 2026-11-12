@@ -138,3 +138,28 @@ def test_grupo_general_conserva_titulos_de_ubicacion_y_no_cambia_lo_demas():
         {"titulo": "Estacion 1", "lineas": ["Resumen 1."]},
         {"titulo": "ESTRUCTURAS", "lineas": ["Otra nota"]},
     ]
+
+
+def test_impresion_ordena_frentes_con_postes_y_sin_actividad():
+    from server import _actividades_resumen_por_frente, ACT_SUBTITULO
+    nodes = {
+        "r": {"id": "r", "name": "Linea", "depth": 0},
+        "e1": {"id": "e1", "name": "Estacion 1", "depth": 1, "parent_id": "r"},
+        "i12": {"id": "i12", "name": "Intertramo 1-2", "depth": 1, "parent_id": "r"},
+        "e2": {"id": "e2", "name": "Estacion 2", "depth": 1, "parent_id": "r"},
+        "c08": {"id": "c08", "name": "C-08", "depth": 2, "parent_id": "i12"},
+    }
+    def g(texto, nid, nombre):
+        return {"texto": texto, "nivel": NIVEL_GENERAL, "area_name": "OBRA CIVIL", "ia_resumen": True,
+                "node_id_origen": nid, "node_path_names_origen": ["Linea", nombre]}
+    items = [g("C-08: Muro.", "c08", "C-08"), g("Estacion 1: Acero.\nColado.", "e1", "Estacion 1")]
+    out = _actividades_resumen_por_frente(items, nodes, solo_general=True)
+    assert out[0]["bloques"] == [
+        {"titulo": "Estacion 1", "lineas": ["Acero.", "Colado."]},
+        {"titulo": "Intertramo 1-2", "lineas": [ACT_SUBTITULO + "POSTE C-08", "Muro."]},
+        {"titulo": "Estacion 2", "lineas": ["Sin actividad"]},
+    ]
+
+
+def test_parseo_acepta_lista_de_vinetas():
+    assert _parsear_resumen_ia_ubicacion('{"k1": ["- Uno.", "Dos."]}', ["k1"]) == {"k1": "Uno.\nDos."}

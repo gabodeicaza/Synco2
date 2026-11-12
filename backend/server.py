@@ -24885,9 +24885,7 @@ async def export_reports_pdf(
         def _draw_actividades_generales_section() -> None:
             nonlocal page_num
             _banda_pdf["t"] = "ACTIVIDADES GENERALES"
-            grupos_ag = _actividades_grupos_con_general(actividades_resumen_frente)
-            if not ACTIVIDADES_GENERALES_GRUPOS_POR_AREA:
-                grupos_ag = grupos_ag[:1]
+            grupos_ag = _actividades_grupos_por_area(actividades_resumen_frente)
             AG_COLS = 3
             AG_PAD = 0.35 * cm
             AG_FONT = 14
@@ -24902,6 +24900,9 @@ async def export_reports_pdf(
             AG_HEAD = ParagraphStyle(
                 "AGHead", fontName="Roboto-Bold", fontSize=AG_FONT, leading=AG_FONT * 1.2,
                 textColor=HexColor("#1A1A1A"),
+            )
+            AG_SUB = ParagraphStyle(
+                "AGSub", fontName="Roboto", fontSize=AG_FONT, leading=AG_FONT * 1.2, textColor=HexColor("#1A1A1A"),
             )
             ag_col_w = PW / AG_COLS
             ag_txt_w = ag_col_w - 2 * AG_PAD
@@ -24926,7 +24927,10 @@ async def export_reports_pdf(
                         par = Paragraph(_xml_escape(b["titulo"]), AG_HEAD)
                         entradas_ag.append((True, par, par.wrap(ag_txt_w, 10000)[1] + AG_GAP))
                     for ln in b["lineas"]:
-                        par = Paragraph(_xml_escape(ln), AG_TXT, bulletText="•")
+                        if ln.startswith(ACT_SUBTITULO):
+                            par = Paragraph(_xml_escape(ln[len(ACT_SUBTITULO):]), AG_SUB)
+                        else:
+                            par = Paragraph(_xml_escape(ln), AG_TXT, bulletText="•")
                         entradas_ag.append((False, par, par.wrap(ag_txt_w, 10000)[1] + AG_GAP))
                 columnas: list = []
                 cur: list = []
@@ -33125,9 +33129,7 @@ async def export_reports_pptx(
             # Siempre se emite al menos una diapositiva (con su entrada en el
             # índice) aunque no haya actividades generales: así el usuario
             # puede apagarla con el ojo en vez de que desaparezca.
-            grupos_rf = _actividades_grupos_con_general(actividades_resumen_frente)
-            if not ACTIVIDADES_GENERALES_GRUPOS_POR_AREA:
-                grupos_rf = grupos_rf[:1]
+            grupos_rf = _actividades_grupos_por_area(actividades_resumen_frente)
             # Layout del reporte de referencia: el membrete ya trae el título
             # "ACTIVIDADES GENERALES" en la banda; tres columnas iguales
             # separadas por líneas verticales del color de marca, el nombre
@@ -33170,7 +33172,11 @@ async def export_reports_pptx(
                     if b["titulo"]:
                         entradas.append(("h", b["titulo"], RF_LINE * _pptx_texto_lineas(b["titulo"], rf_txt_w, RF_FONT) + RF_GAP + RF_SPC_ANTES_H))
                     for ln in b["lineas"]:
-                        entradas.append(("b", ln, RF_LINE * _pptx_texto_lineas(ln, rf_txt_w - RF_INDENT, RF_FONT) + RF_GAP))
+                        if ln.startswith(ACT_SUBTITULO):
+                            ln = ln[len(ACT_SUBTITULO):]
+                            entradas.append(("s", ln, RF_LINE * _pptx_texto_lineas(ln, rf_txt_w, RF_FONT) + RF_GAP))
+                        else:
+                            entradas.append(("b", ln, RF_LINE * _pptx_texto_lineas(ln, rf_txt_w - RF_INDENT, RF_FONT) + RF_GAP))
                 columnas: list = []
                 cur: list = []
                 usado = 0
@@ -35533,6 +35539,9 @@ async def _actividades_tabla_por_area(pid: str, start_dt: datetime, end_dt: date
 # - Grupos por Área tras el general en "Actividades generales".
 # - Páginas "RESUMEN DE ACTIVIDADES" por Área dentro de cada bloque (PDF/PPTX).
 ACTIVIDADES_GENERALES_RESPALDO_POR_FRENTE = False
+# Prefijo de una línea de "Actividades generales" que es un subtítulo sin viñeta
+# (ej. "POSTE C-08" dentro de un Intertramo).
+ACT_SUBTITULO = "\u2063"
 ACTIVIDADES_GENERALES_GRUPOS_POR_AREA = False
 RESUMEN_ACTIVIDADES_POR_AREA = False
 
@@ -35552,6 +35561,13 @@ def _actividades_grupos_con_general(por_area: list) -> list:
         bloques.append({"titulo": g["area"], "lineas": sueltas})
         bloques.extend(con_titulo)
     return [{"area": "", "bloques": bloques}] + list(por_area)
+
+
+def _actividades_grupos_por_area(por_area: list) -> list:
+    """Una diapositiva/hoja (o más) por Área, con su ícono y nombre arriba — como
+    la referencia. Sin ninguna actividad queda un grupo vacío para que la
+    sección exista (y se pueda apagar en el índice)."""
+    return list(por_area) or [{"area": "", "bloques": []}]
 
 
 def _actividades_resumen_por_frente_con_respaldo(items: list, nodes_by_id: dict) -> list:
@@ -35597,14 +35613,15 @@ def _actividades_resumen_por_frente(items: list, nodes_by_id: dict, solo_general
         area = it.get("area_name") or "Sin área"
         a = por_area.setdefault(area, {"general": [], "general_ia": [], "frentes": {}, "otros": {}})
         if it.get("nivel") == NIVEL_GENERAL:
-            # Resumen IA por ubicación ("Nombre: resumen"): en la impresión de
-            # solo-Generales sale como el reporte de referencia — el nombre en
-            # negritas y el resumen con viñeta debajo. Si se editó y ya no trae
-            # el prefijo, sale como viñeta normal.
+            # Resumen IA por ubicación ("Nombre: viñeta\nviñeta"): en la
+            # impresión de solo-Generales sale como el reporte de referencia —
+            # el nombre del frente en negritas y las viñetas debajo. Si se
+            # editó y ya no trae el prefijo, sale como viñeta normal.
             nombre = ((it.get("node_path_names_origen") or [""])[-1] or "") if it.get("ia_resumen") else ""
             pref = f"{nombre}: "
             if solo_general and nombre and texto.startswith(pref) and len(texto) > len(pref):
-                a["general_ia"].append({"titulo": nombre, "lineas": [texto[len(pref):].strip()]})
+                lineas_ia = [ln.strip() for ln in texto[len(pref):].split("\n") if ln.strip()]
+                a["general_ia"].append({"titulo": nombre, "lineas": lineas_ia, "node_id": it.get("node_id_origen")})
             else:
                 a["general"].append(texto)
             continue
@@ -35627,7 +35644,30 @@ def _actividades_resumen_por_frente(items: list, nodes_by_id: dict, solo_general
         if solo_general:
             # Solo lo de la pestaña "Generales" del hub: sin encabezados por frente.
             if a["general"] or a["general_ia"]:
-                bloques = ([{"titulo": "", "lineas": a["general"]}] if a["general"] else []) + a["general_ia"]
+                bloques = [{"titulo": "", "lineas": a["general"]}] if a["general"] else []
+                por_frente: dict = {}
+                sueltos: list = []
+                for e in a["general_ia"]:
+                    nid = e.pop("node_id", None)
+                    fr = _subtramo_id_for(nid, nodes_by_id) if nid and nid in nodes_by_id else None
+                    if fr in ids_frente:
+                        por_frente.setdefault(fr, []).append((nid, e["lineas"]))
+                    else:
+                        sueltos.append(e)
+                # Todos los frentes en orden de árbol (Estación 1, Intertramo 1-2,
+                # Estación 2…); los vacíos dicen "Sin actividad". Dentro de un
+                # frente, lo del frente va primero y cada poste con su subtítulo.
+                if por_frente:
+                    for f in frentes:
+                        lineas: list = []
+                        for nid, lns in sorted(por_frente.get(f["id"], []),
+                                               key=lambda x: (x[0] != f["id"], _orden(nodes_by_id[x[0]]))):
+                            if nid != f["id"]:
+                                nm = nodes_by_id[nid].get("name") or ""
+                                lineas.append(ACT_SUBTITULO + (nm if nm.lower().startswith("poste") else f"POSTE {nm}"))
+                            lineas.extend(lns)
+                        bloques.append({"titulo": f.get("name") or "—", "lineas": lineas or ["Sin actividad"]})
+                bloques.extend(sueltos)
                 out.append({"area": area, "bloques": bloques})
             continue
         if a["general"]:
@@ -35764,12 +35804,12 @@ async def list_actividades_generales(
 # se filtran por fecha).
 RESUMEN_IA_UBICACION_SYSTEM = (
     "Eres un asistente de supervisión de obra. Recibes, por ubicación (nodo), la lista de actividades "
-    "reportadas en campo. Para CADA ubicación redacta un resumen en español de aproximadamente 2 líneas "
-    "(máximo ~40 palabras), en una sola oración o dos cortas, en tercera persona y tono técnico-neutro. "
-    "Usa SOLO la información dada: no inventes cifras, avances ni fechas. Agrupa actividades repetidas o "
-    "similares en una sola mención. No repitas el nombre de la ubicación al inicio. Responde ÚNICAMENTE un "
-    "objeto JSON cuyas llaves sean las claves recibidas y cuyos valores sean el resumen (texto plano, sin "
-    "viñetas ni markdown)."
+    "reportadas en campo. Para CADA ubicación redacta de 1 a 4 viñetas cortas en español (cada una una "
+    "frase nominal tipo informe de obra: \"Colocación de acero en zapata ZM-01.\", \"Armado de columnas en "
+    "pila 12 y 23.\"), en tono técnico-neutro y sin sujeto. Usa SOLO la información dada: no inventes cifras, "
+    "avances ni fechas. Agrupa actividades repetidas o similares en una sola viñeta. No repitas el nombre de "
+    "la ubicación. Responde ÚNICAMENTE un objeto JSON cuyas llaves sean las claves recibidas y cuyos valores "
+    "sean un arreglo de cadenas (una por viñeta, texto plano, sin símbolos de viñeta ni markdown)."
 )
 RESUMEN_IA_UBICACION_MAX_NODOS = 150
 RESUMEN_IA_UBICACION_MAX_ACT_POR_NODO = 40
@@ -35819,7 +35859,7 @@ def _armar_entrada_resumen_ia_ubicacion(items: list) -> tuple:
         bloques.append(f'clave="{clave}" ubicación="{m["nombre"]}"{area}\n{lineas}')
     user_text = (
         f"Ubicaciones con actividades ({len(por_grupo)}):\n\n" + "\n\n".join(bloques)
-        + "\n\nDevuelve el JSON con un resumen de ~2 líneas por cada clave."
+        + "\n\nDevuelve el JSON con las viñetas de resumen por cada clave."
     )
     return user_text, meta
 
@@ -35849,7 +35889,14 @@ def _parsear_resumen_ia_ubicacion(raw: str, ids_validos) -> dict:
         if clave is None:
             continue
         if isinstance(v, dict):
-            v = next((x for x in v.values() if isinstance(x, str) and x.strip()), "")
+            v = next((x for x in v.values() if isinstance(x, (str, list)) and x), "")
+        if isinstance(v, list):
+            # Viñetas: una por línea (se imprimen como lista).
+            vs = [" ".join(str(x).split()).lstrip("-•* ").strip() for x in v if isinstance(x, (str, int, float))]
+            vs = [x for x in vs if x]
+            if vs:
+                out[clave] = "\n".join(vs)
+            continue
         if isinstance(v, str) and v.strip():
             out[clave] = " ".join(v.split())
     return out
