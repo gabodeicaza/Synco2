@@ -3872,6 +3872,22 @@ export const api = {
     return { blob: await res.blob(), filename: (m && m[1]) || `reporte_${period}.docx` };
   },
 
+  downloadReportsFotosDocx: async (pid: string, period: string, opts?: any): Promise<{ blob: Blob; filename: string }> => {
+    const tok = await getToken();
+    const qs = new URLSearchParams({ period });
+    if (opts?.area_id) qs.set('area_id', opts.area_id);
+    if (opts?.scope) qs.set('scope', opts.scope);
+    if (opts?.period_type) qs.set('period_type', opts.period_type);
+    const res = await fetch(`${BASE}/projects/${pid}/export/reports_fotos.docx?${qs.toString()}`, {
+      method: 'GET',
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, await _downloadErrorMessage(res, 'Error al descargar Word con fotos'));
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="?([^"]+)"?/);
+    return { blob: await res.blob(), filename: (m && m[1]) || `fotos_${period}.docx` };
+  },
+
   downloadReportsPptx: async (pid: string, period: string, opts?: any): Promise<{ blob: Blob; filename: string }> => {
     const tok = await getToken();
     const qs = new URLSearchParams({ period });

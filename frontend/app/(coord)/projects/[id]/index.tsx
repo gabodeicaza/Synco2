@@ -70,7 +70,7 @@ function formatBytes(bytes?: number | null): string {
 }
 
 // === Flujo de Exportacion en 2 pasos ====================================
-type ExportFormat = 'pdf' | 'docx' | 'pptx' | 'xlsx';
+type ExportFormat = 'pdf' | 'docx' | 'docx_fotos' | 'pptx' | 'xlsx';
 type ExportStep = 'period' | 'area' | 'format';
 
 const PERIOD_OPTIONS: { value: ReportPeriod; label: string; sub: string; icon: keyof typeof Ionicons.glyphMap }[] = [
@@ -84,6 +84,7 @@ const PERIOD_OPTIONS: { value: ReportPeriod; label: string; sub: string; icon: k
 const FORMAT_OPTIONS: { value: ExportFormat; label: string; sub: string; icon: keyof typeof Ionicons.glyphMap; tint: string }[] = [
   { value: 'pdf',  label: 'PDF',        sub: t('proyectoPantalla.documentoHorizontalListoParaImprimir'), icon: 'document-text', tint: '#DC2626' },
   { value: 'docx', label: 'Word',       sub: t('proyectoPantalla.editableEnMicrosoftWord'),                icon: 'document',      tint: '#1D4ED8' },
+  { value: 'docx_fotos', label: 'Word con fotos', sub: 'Una página por foto: logo DIRAC, foto grande e info', icon: 'images', tint: '#0E7490' },
   { value: 'pptx', label: 'PowerPoint', sub: t('proyectoPantalla.presentacionConPortadaDirac'),            icon: 'easel',         tint: '#B45309' },
   { value: 'xlsx', label: 'Excel',      sub: t('proyectoPantalla.sabanaPlanaConJerarquiaY'),       icon: 'grid',          tint: '#059669' },
 ];
@@ -1072,6 +1073,10 @@ export default function ProjectDetailScreen() {
         let blob: Blob; let filename: string; let mime: string;
         if (fmt === 'docx') {
           const r = await api.downloadReportsDocx(pid, exportPeriod, opts);
+          blob = r.blob; filename = r.filename;
+          mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+        } else if (fmt === 'docx_fotos') {
+          const r = await api.downloadReportsFotosDocx(pid, exportPeriod, opts);
           blob = r.blob; filename = r.filename;
           mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
         } else if (fmt === 'pptx') {

@@ -30886,6 +30886,216 @@ async def export_reports_docx(
     )
 
 
+@api.get("/projects/{pid}/export/reports_fotos.docx")
+async def export_reports_fotos_docx(
+    pid: str,
+    period: str = Query("today", description="today|yesterday|week|month"),
+    period_type: Optional[str] = Query(None, description="diario | semanal | mensual"),
+    area_id: Optional[str] = Query(None, description="Filtro por área (opcional)"),
+    scope: Optional[str] = Query(None, description="mine|area (para especialistas)"),
+    user: dict = Depends(current_user),
+):
+    """Word con UNA PÁGINA POR FOTO: encabezado con logo DIRAC, foto grande y
+    toda la información del reporte al que pertenece (ubicación, área, fecha,
+    autor, descripción de la foto, observaciones, avance, etc.)."""
+    try:
+        import base64
+        from docx import Document
+        from docx.shared import Cm, Pt, RGBColor
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.oxml.ns import qn
+        from docx.oxml import OxmlElement
+    except Exception as e:
+        raise HTTPException(500, f"python-docx no instalado: {e}")
+
+    scope_mine_only = (scope or "").lower() == "mine"
+    data = await _gather_export_data(
+        pid, period, user, area_id=area_id, scope_mine_only=scope_mine_only, period_type=period_type,
+    )
+    proj = data["proj"]
+    leaf_nodes = data["leaf_nodes"]
+    reports_by_node = data["reports_by_node"]
+    path_cache = data["path_cache"]
+    start_dt = data["start_dt"]
+    end_dt = data["end_dt"]
+    project_name = proj.get("name", "Proyecto")
+    fechas_label = f"{_fmt_fecha_dd_mm_yyyy(start_dt)} a {_fmt_fecha_dd_mm_yyyy(end_dt)}"
+
+    def _build() -> bytes:
+        try:
+            _CDMX = ZoneInfo("America/Mexico_City")  # type: ignore[name-defined]
+        except Exception:
+            _CDMX = timezone.utc  # type: ignore[assignment]
+
+        def _fmt_cdmx(dt) -> str:
+            if not dt:
+                return "—"
+            try:
+                if isinstance(dt, str):
+                    dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
+                if isinstance(dt, datetime):
+                    if dt.tzinfo is None:
+                        dt = dt.replace(tzinfo=timezone.utc)
+                    return dt.astimezone(_CDMX).strftime("%d/%m/%Y %H:%M")
+            except Exception:
+                pass
+            return str(dt)
+
+        # Siempre el logo DIRAC (no el de la constructora del proyecto).
+        logo_bytes = _get_default_logo_bytes()
+        BLACK = RGBColor(0, 0, 0)
+        GRAY = RGBColor(0x59, 0x59, 0x59)
+
+        doc = Document()
+        for section in doc.sections:
+            section.top_margin = Cm(2.0)
+            section.bottom_margin = Cm(1.5)
+            section.left_margin = Cm(2.2)
+            section.right_margin = Cm(2.2)
+            hdr = section.header
+            t = hdr.add_table(rows=1, cols=2, width=Cm(16.6))
+            lc, rc = t.cell(0, 0), t.cell(0, 1)
+            lp = lc.paragraphs[0]
+            if logo_bytes:
+                try:
+                    lp.add_run().add_picture(io.BytesIO(logo_bytes), height=Cm(1.4))
+                except Exception:
+                    r_ = lp.add_run("DIRAC")
+                    r_.bold = True
+            else:
+                r_ = lp.add_run("DIRAC")
+                r_.bold = True
+            rp = rc.paragraphs[0]
+            rp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            rr = rp.add_run(f"{project_name}\n{fechas_label}")
+            rr.font.size = Pt(9)
+            rr.font.color.rgb = GRAY
+            # Línea inferior del encabezado
+            hp = hdr.add_paragraph()
+            pPr = hp._p.get_or_add_pPr()
+            bdr = OxmlElement("w:pBdr")
+            bottom = OxmlElement("w:bottom")
+            for k, v in (("w:val", "single"), ("w:sz", "8"), ("w:space", "1"), ("w:color", "000000")):
+                bottom.set(qn(k), v)
+            bdr.append(bottom)
+            pPr.append(bdr)
+
+        def _prep_image(b64: str):
+            """Devuelve (BytesIO, ancho_cm, alto_cm) normalizada a JPEG, o None."""
+            try:
+                raw = base64.b64decode(_strip_b64_prefix(b64))
+                from PIL import Image, ImageOps
+                im = Image.open(io.BytesIO(raw))
+                im = ImageOps.exif_transpose(im)
+                if im.mode not in ("RGB", "L"):
+                    im = im.convert("RGB")
+                w, h = im.size
+                out = io.BytesIO()
+                im.save(out, format="JPEG", quality=88)
+                out.seek(0)
+                max_w, max_h = 16.6, 12.5
+                scale = min(max_w / w, max_h / h)
+                return out, w * scale, h * scale
+            except Exception:
+                return None
+
+        def _row(tbl, label, value):
+            cells = tbl.add_row().cells
+            cells[0].width = Cm(4.2)
+            cells[1].width = Cm(12.4)
+            lr = cells[0].paragraphs[0].add_run(label)
+            lr.bold = True
+            lr.font.size = Pt(10)
+            lr.font.color.rgb = BLACK
+            vr = cells[1].paragraphs[0].add_run(value)
+            vr.font.size = Pt(10)
+            vr.font.color.rgb = BLACK
+
+        entries = []
+        for n in leaf_nodes:
+            for r in (reports_by_node.get(n["id"]) or []):
+                entries.append((n, r))
+
+        pages = 0
+        for node, r in entries:
+            imgs = r.get("images") or []
+            caps = r.get("photo_captions") or []
+            slots = max(len(imgs), 1)
+            path = path_cache.get(node["id"]) or [node.get("name", "—")]
+            path_txt = " › ".join(str(x) for x in path if x)
+            area_txt = _normalize_area_name(
+                r.get("area_name"), user_role=user.get("role"), user_area=user.get("area"),
+            )
+            for i in range(slots):
+                if pages:
+                    doc.add_page_break()
+                pages += 1
+                img = _prep_image(imgs[i]) if i < len(imgs) else None
+                if img:
+                    pp = doc.add_paragraph()
+                    pp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    pp.add_run().add_picture(img[0], width=Cm(img[1]), height=Cm(img[2]))
+                else:
+                    pp = doc.add_paragraph()
+                    pp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    er = pp.add_run("(Sin fotografía)")
+                    er.italic = True
+                    er.font.color.rgb = GRAY
+
+                tbl = doc.add_table(rows=0, cols=2)
+                tbl.style = "Table Grid"
+                tbl.autofit = False
+                if r.get("title"):
+                    _row(tbl, "Reporte", str(r["title"]))
+                _row(tbl, "Ubicación", path_txt)
+                _row(tbl, "Área / Disciplina", area_txt)
+                _row(tbl, "Fecha", _fmt_cdmx(r.get("created_at")))
+                _row(tbl, "Autor", str(r.get("captured_by_name") or "—"))
+                if (r.get("contratista") or "").strip():
+                    _row(tbl, "Contratista", r["contratista"].strip())
+                meas = _format_measurement_for_display(r)
+                if meas and meas != "—":
+                    _row(tbl, _measurement_label(r.get("measurement_type") or ""), meas)
+                if r.get("severidad"):
+                    _row(tbl, "Severidad", str(r["severidad"]).capitalize())
+                cap = ((caps[i] if i < len(caps) else "") or "").strip()
+                _row(tbl, f"Descripción foto {i + 1} de {len(imgs)}" if imgs else "Descripción",
+                     cap or "(Sin descripción capturada)")
+                obs = (r.get("observaciones") or r.get("notes") or "").strip()
+                if obs:
+                    _row(tbl, "Observación general", obs)
+                if (r.get("incidencias") or "").strip():
+                    _row(tbl, "Incidencias", r["incidencias"].strip())
+                if (r.get("avance") or "").strip():
+                    _row(tbl, "Avance / medición", f"{r['avance'].strip()} {r.get('unidad') or ''}".strip())
+                if r.get("primera_lectura") is not None or r.get("ultima_lectura") is not None:
+                    _row(tbl, "Lecturas (primera / última)",
+                         f"{r.get('primera_lectura', '—')} / {r.get('ultima_lectura', '—')} {r.get('unidad') or ''}".strip())
+                if r.get("personnel"):
+                    _row(tbl, "Personal", ", ".join(str(x) for x in r["personnel"]))
+                if r.get("equipment"):
+                    _row(tbl, "Equipo", ", ".join(str(x) for x in r["equipment"]))
+
+        if not pages:
+            ep = doc.add_paragraph()
+            ep.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            er = ep.add_run("Sin reportes en el período seleccionado.")
+            er.italic = True
+            er.font.color.rgb = GRAY
+
+        buf = io.BytesIO()
+        doc.save(buf)
+        return buf.getvalue()
+
+    docx_bytes = await asyncio.to_thread(_build)
+    fname = _safe_export_filename(project_name, period, "docx").replace("reporte_", "fotos_", 1)
+    return StreamingResponse(
+        io.BytesIO(docx_bytes),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
 @api.get("/projects/{pid}/export/reports.pptx")
 async def export_reports_pptx(
     pid: str,
