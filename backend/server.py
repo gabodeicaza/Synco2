@@ -2529,6 +2529,8 @@ async def startup_event():
     asyncio.create_task(_informe_diario_loop())
     # Loop en segundo plano: Dirac (calendario, pendientes y avisos a directivos).
     asyncio.create_task(_dirac_sync_loop())
+    # Loop en segundo plano: resumen IA de actividades -> Generales, cada hora.
+    asyncio.create_task(_resumen_ia_auto_loop())
 
     log.info("[startup] Dirac ready")
 
@@ -12328,11 +12330,26 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
                 add_text(slide, _Cm(1.8), int(SH * 0.30) + _Cm(5.2), int(SW * 0.62), _Cm(2.2),
                          objeto, size=11, bold=True, color=COVER_FG)
 
+        def _quitar_todo_menos_arte(slide):
+            """Quita logos y textos pero CONSERVA la imagen que cubre la slide
+            (el arte guinda de fondo). Antes se borraba todo y el divisor salía
+            en blanco, con el título blanco sobre blanco."""
+            for shp in list(slide.shapes):
+                try:
+                    es_arte = (
+                        shp.shape_type == 13
+                        and (shp.width or 0) >= int(SW * 0.9) and (shp.height or 0) >= int(SH * 0.9)
+                    )
+                    if not es_arte:
+                        shp.element.getparent().remove(shp.element)
+                except Exception:
+                    pass
+
         def slide_divisor(titulo):
             slide = _clone_cover_bg()
             if tpl_cover_slide:
                 # Solo el arte de fondo: sin logos ni textos de la portada.
-                _strip_shapes(slide)
+                _quitar_todo_menos_arte(slide)
             add_text(slide, _Cm(1.5), int(SH / 2 - _Cm(1.2)), int(SW - _Cm(3.0)), _Cm(2.4), (titulo or "").upper(),
                      size=40, bold=True, color=COVER_FG, align=_PP_ALIGN.CENTER)
 
@@ -35852,46 +35869,24 @@ def _ia_resumen_visible(doc: dict, rango: Optional[dict], inicio_dentro: bool = 
     return True
 
 
-@api.post("/projects/{pid}/actividades_generales/resumen_ia")
-async def resumen_ia_actividades_por_ubicacion(
-    pid: str,
-    area_id: Optional[str] = Query(None, description="Filtro por área (opcional)"),
-    desde: Optional[str] = Query(None, description="YYYY-MM-DD, inclusive"),
-    hasta: Optional[str] = Query(None, description="YYYY-MM-DD, inclusive"),
-    user: dict = Depends(current_user),
-):
-    """Genera con IA un resumen de ~2 líneas por cada ubicación con
-    actividades en el periodo y lo GUARDA como actividad de nivel GENERAL
-    (visible en la pestaña Generales y en la impresión). Regenerar sustituye
-    los resúmenes IA previos del mismo periodo que no se hayan editado ni
-    ocultado a mano. Mismos permisos que añadir actividades."""
-    await ensure_project_access(user, pid)
-    _assert_write_allowed(user)
-    role = user.get("role")
-    if role not in (ROLE_COORD, ROLE_SUB, ROLE_ESPECIALISTA):
-        raise HTTPException(403, "Tu rol no puede generar resúmenes de actividades")
-    if not GEMINI_API_KEY:
-        raise HTTPException(500, "GEMINI_API_KEY no configurada en el servidor.")
-    effective_area_id = area_id
-    if role == ROLE_ESPECIALISTA:
-        effective_area_id = user.get("area_id")
-        if not effective_area_id:
-            return {"creadas": 0, "conservadas": 0, "generated_at": datetime.now(timezone.utc)}
-    rango: dict = {}
-    if desde:
-        b = _feed_day_bounds(desde)
-        if b:
-            rango["$gte"] = b[0]
-    if hasta:
-        b = _feed_day_bounds(hasta)
-        if b:
-            rango["$lte"] = b[1]
+async def _generar_resumen_ia_actividades(pid: str, effective_area_id: Optional[str], rango: dict, user: dict,
+                                           usuario_id: Optional[str], usuario_nombre: Optional[str],
+                                           hash_previo: Optional[dict] = None) -> dict:
+    """Genera y guarda los resúmenes IA por ubicación (actividad GENERAL).
+    Compartido por el endpoint manual y el loop horario. Si `hash_previo` es
+    un dict, se omite la llamada a la IA cuando la entrada no cambió respecto
+    a `hash_previo["hash"]` y se deja el hash nuevo en el mismo dict."""
     items = _quitar_emoji_deep(
         await _actividades_generales_core(pid, effective_area_id, rango or None, user, incluir_ocultas=False)
     )
     user_text, meta = _armar_entrada_resumen_ia_ubicacion(items)
     if not meta:
         return {"creadas": 0, "conservadas": 0, "generated_at": datetime.now(timezone.utc)}
+    if hash_previo is not None:
+        h = hashlib.sha1(user_text.encode("utf-8")).hexdigest()
+        if h == hash_previo.get("hash"):
+            return {"creadas": 0, "conservadas": 0, "sin_cambios": True, "generated_at": datetime.now(timezone.utc)}
+        hash_previo["hash"] = h
 
     try:
         import httpx
@@ -35970,17 +35965,98 @@ async def resumen_ia_actividades_por_ubicacion(
             "ia_gte": gte,
             "ia_lte": lte,
             "ia_node_id": m["node_id"],
-            "creado_por": user["id"],
+            "creado_por": usuario_id,
             "creado_en": now,
             "editado_por": None,
             "editado_en": None,
             "historial": [{
-                "accion": "resumen_ia", "usuario_id": user["id"], "usuario_nombre": user.get("name"), "en": now,
+                "accion": "resumen_ia", "usuario_id": usuario_id, "usuario_nombre": usuario_nombre, "en": now,
             }],
         })
     if docs:
         await db.actividades_curadas.insert_many(docs)
     return {"creadas": len(docs), "conservadas": len(conservadas_nodos), "generated_at": now}
+
+
+@api.post("/projects/{pid}/actividades_generales/resumen_ia")
+async def resumen_ia_actividades_por_ubicacion(
+    pid: str,
+    area_id: Optional[str] = Query(None, description="Filtro por área (opcional)"),
+    desde: Optional[str] = Query(None, description="YYYY-MM-DD, inclusive"),
+    hasta: Optional[str] = Query(None, description="YYYY-MM-DD, inclusive"),
+    user: dict = Depends(current_user),
+):
+    """Genera con IA un resumen de ~2 líneas por cada ubicación con
+    actividades en el periodo y lo GUARDA como actividad de nivel GENERAL
+    (visible en la pestaña Generales y en la impresión). Regenerar sustituye
+    los resúmenes IA previos del mismo periodo que no se hayan editado ni
+    ocultado a mano. Mismos permisos que añadir actividades."""
+    await ensure_project_access(user, pid)
+    _assert_write_allowed(user)
+    role = user.get("role")
+    if role not in (ROLE_COORD, ROLE_SUB, ROLE_ESPECIALISTA):
+        raise HTTPException(403, "Tu rol no puede generar resúmenes de actividades")
+    if not GEMINI_API_KEY:
+        raise HTTPException(500, "GEMINI_API_KEY no configurada en el servidor.")
+    effective_area_id = area_id
+    if role == ROLE_ESPECIALISTA:
+        effective_area_id = user.get("area_id")
+        if not effective_area_id:
+            return {"creadas": 0, "conservadas": 0, "generated_at": datetime.now(timezone.utc)}
+    rango: dict = {}
+    if desde:
+        b = _feed_day_bounds(desde)
+        if b:
+            rango["$gte"] = b[0]
+    if hasta:
+        b = _feed_day_bounds(hasta)
+        if b:
+            rango["$lte"] = b[1]
+    return await _generar_resumen_ia_actividades(
+        pid, effective_area_id, rango, user, user["id"], user.get("name"),
+    )
+
+
+RESUMEN_IA_AUTO_INTERVALO_S = 3600
+_RESUMEN_IA_SISTEMA = {"id": "sistema", "name": "Resumen automático", "role": ROLE_COORD}
+
+
+async def _resumen_ia_auto_proyecto(proj: dict) -> None:
+    """Resumen IA del día en curso (zona del proyecto) para todas las áreas."""
+    pid = proj["id"]
+    hoy = hoy_proyecto(proj).isoformat()
+    b = _feed_day_bounds(hoy, zona_proyecto(proj))
+    if not b:
+        return
+    rango = {"$gte": b[0], "$lte": b[1]}
+    estado = await db.resumen_ia_auto_estado.find_one({"project_id": pid, "fecha": hoy}) or {}
+    hp = {"hash": estado.get("hash")}
+    res = await _generar_resumen_ia_actividades(pid, None, rango, _RESUMEN_IA_SISTEMA, "sistema", "Resumen automático", hp)
+    if hp.get("hash") and hp["hash"] != estado.get("hash"):
+        await db.resumen_ia_auto_estado.update_one(
+            {"project_id": pid, "fecha": hoy}, {"$set": {"hash": hp["hash"], "en": datetime.now(timezone.utc)}}, upsert=True,
+        )
+    if res.get("creadas"):
+        log.info("[resumen_ia_auto] %s: %d resumen(es) generados", proj.get("name") or pid, res["creadas"])
+
+
+async def _resumen_ia_auto_loop() -> None:
+    """Loop en segundo plano: cada hora genera el resumen IA de actividades
+    del día para cada proyecto activo y lo pasa a Generales (sin intervención
+    manual). Respeta los resúmenes editados/ocultados a mano."""
+    await asyncio.sleep(120)
+    while True:
+        try:
+            if GEMINI_API_KEY:
+                proyectos = await db.projects.find({"archived": {"$ne": True}}).to_list(length=1000)
+                for proj in proyectos:
+                    try:
+                        await _resumen_ia_auto_proyecto(proj)
+                    except Exception:
+                        log.exception("[resumen_ia_auto] fallo en proyecto %s", proj.get("id"))
+        except Exception:
+            log.exception("[resumen_ia_auto] error en la iteración")
+        await asyncio.sleep(RESUMEN_IA_AUTO_INTERVALO_S)
 
 
 @api.post("/projects/{pid}/actividades_generales")
