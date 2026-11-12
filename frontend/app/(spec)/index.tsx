@@ -45,7 +45,7 @@ import {
 } from '@/src/utils/tz';
 
 // === Configuracion del flujo de exportacion en 3 pasos ============================
-type ExportFormat = 'pdf' | 'docx' | 'pptx';
+type ExportFormat = 'pdf' | 'docx' | 'docx_fotos' | 'pptx';
 type ExportStep = 'period' | 'scope' | 'format';
 type ExportScope = 'mine' | 'area';
 
@@ -60,6 +60,7 @@ const PERIOD_OPTIONS: { value: ReportPeriod; label: string; sub: string; icon: k
 const FORMAT_OPTIONS: { value: ExportFormat; label: string; sub: string; icon: keyof typeof Ionicons.glyphMap; tint: string }[] = [
   { value: 'pdf',  label: 'PDF',        sub: 'Documento horizontal listo para imprimir', icon: 'document-text', tint: '#DC2626' },
   { value: 'docx', label: 'Word',       sub: 'Editable en Microsoft Word',                icon: 'document',      tint: '#1D4ED8' },
+  { value: 'docx_fotos', label: 'Word con fotos', sub: 'Una página por foto: logo DIRAC, foto grande e info', icon: 'images', tint: '#0E7490' },
   { value: 'pptx', label: 'PowerPoint', sub: 'Presentación institucional 16:9',            icon: 'easel',         tint: '#B45309' },
 ];
 
@@ -316,6 +317,10 @@ export default function SpecFeedScreen() {
       let blob: Blob; let filename: string; let mime: string;
       if (fmt === 'docx') {
         const r = await api.downloadReportsDocx(projectId, exportPeriod, opts);
+        blob = r.blob; filename = r.filename;
+        mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+      } else if (fmt === 'docx_fotos') {
+        const r = await api.downloadReportsFotosDocx(projectId, exportPeriod, opts);
         blob = r.blob; filename = r.filename;
         mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       } else if (fmt === 'pptx') {

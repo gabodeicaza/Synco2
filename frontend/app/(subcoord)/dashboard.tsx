@@ -97,7 +97,7 @@ export default function SubCoordDashboard() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null); // YYYY-MM-DD (CDMX)
 
   // P4 - Estado del modal de exportacion avanzada
-  const [expFormat, setExpFormat] = useState<'xlsx' | 'pdf' | 'docx' | 'pptx'>('xlsx');
+  const [expFormat, setExpFormat] = useState<'xlsx' | 'pdf' | 'docx' | 'docx_fotos' | 'pptx'>('xlsx');
   const [expPeriod, setExpPeriod] = useState<ReportPeriod>('today');
   const [rangoExportOpen, setRangoExportOpen] = useState(false);
   // P0 Mega-Feature: filtro por Area para exportacion (Supervisores)
@@ -503,6 +503,10 @@ export default function SubCoordDashboard() {
         filename = r.filename;
       } else if (expFormat === 'docx') {
         const r = await api.downloadReportsDocx(pid, expPeriod, exportOpts);
+        blob = r.blob;
+        filename = r.filename;
+      } else if (expFormat === 'docx_fotos') {
+        const r = await api.downloadReportsFotosDocx(pid, expPeriod, exportOpts);
         blob = r.blob;
         filename = r.filename;
       } else {
@@ -1097,7 +1101,7 @@ export default function SubCoordDashboard() {
               <View>
                 <Text style={styles.advLabel}>{t('panelSubcoord.formato')}</Text>
                 <View style={styles.advGrid}>
-                  {(['xlsx', 'pdf', 'docx', 'pptx'] as const).map((f) => {
+                  {(['xlsx', 'pdf', 'docx', 'docx_fotos', 'pptx'] as const).map((f) => {
                     const active = expFormat === f;
                     return (
                       <Pressable accessibilityRole="button"
@@ -1106,7 +1110,7 @@ export default function SubCoordDashboard() {
                         style={[styles.advChip, active && styles.advChipActive]}
                       >
                         <Text style={[styles.advChipTxt, active && styles.advChipTxtActive]}>
-                          {f.toUpperCase()}
+                          {f === 'docx_fotos' ? 'WORD CON FOTOS' : f.toUpperCase()}
                         </Text>
                       </Pressable>
                     );
