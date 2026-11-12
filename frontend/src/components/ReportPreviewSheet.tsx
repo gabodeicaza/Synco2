@@ -36,6 +36,7 @@ import { fmtDateTimeCDMX } from '@/src/utils/tz';
 import { buildReportShareText, formatDynamicValue } from '@/src/utils/reportText';
 import { shareWithAutoRecover } from '@/src/utils/share';
 import { showToast } from '@/src/utils/toast';
+import { downloadBlob } from '@/src/utils/downloadBlob';
 import { unirOVacio } from '@/src/utils/texto';
 import { a11y, t } from '@/src/i18n';
 import { GravedadDot } from '@/src/components/GravedadDot';
@@ -88,12 +89,34 @@ export function ReportPreviewSheet({
 
   const reportId: string | null = (it.id as string) || null;
 
+  // Foto tocada (muestra el ícono de descarga) y foto cuyo Word se está generando.
+  const [activePhoto, setActivePhoto] = React.useState<number | null>(null);
+  const [downloadingPhoto, setDownloadingPhoto] = React.useState<number | null>(null);
+
+  const onDownloadPhotoDocx = React.useCallback(async (idx: number) => {
+    if (!reportId || downloadingPhoto !== null) return;
+    setDownloadingPhoto(idx);
+    try {
+      const { blob, filename } = await api.downloadReportPhotoDocx(reportId, idx);
+      await downloadBlob(
+        blob,
+        filename,
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      );
+    } catch (e: any) {
+      Alert.alert('No se pudo generar el Word', e?.message || 'Inténtalo nuevamente.');
+    } finally {
+      setDownloadingPhoto(null);
+    }
+  }, [reportId, downloadingPhoto]);
+
   React.useEffect(() => {
     let alive = true;
     if (!visible || !reportId) {
       setFullReport(null);
       setGalleryImages([]);
       setGalleryCaptions([]);
+      setActivePhoto(null);
       return;
     }
     // Kick-off: cargar reporte completo para tener data + images + captions.
@@ -574,11 +597,32 @@ export function ReportPreviewSheet({
                     : `data:image/jpeg;base64,${b64}`;
                   return (
                     <View key={`gal-${idx}`} style={styles.galleryItem}>
-                      <Image
-                        source={{ uri: src }}
-                        style={styles.image}
-                        resizeMode="cover"
-                      />
+                      <Pressable
+                        onPress={() => setActivePhoto(activePhoto === idx ? null : idx)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Foto ${idx + 1}: mostrar opciones de descarga`}
+                      >
+                        <Image
+                          source={{ uri: src }}
+                          style={styles.image}
+                          resizeMode="cover"
+                        />
+                      </Pressable>
+                      {activePhoto === idx ? (
+                        <TouchableOpacity
+                          style={styles.galleryDownloadBtn}
+                          onPress={() => onDownloadPhotoDocx(idx)}
+                          disabled={downloadingPhoto !== null}
+                          accessibilityRole="button"
+                          accessibilityLabel="Descargar Word de esta foto"
+                        >
+                          {downloadingPhoto === idx ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : (
+                            <Ionicons name="download-outline" size={22} color="#FFFFFF" />
+                          )}
+                        </TouchableOpacity>
+                      ) : null}
                       <View style={styles.galleryBadge}>
                         <Text style={styles.galleryBadgeTxt}>
                           {idx + 1}/{galleryImages.length}
@@ -1120,6 +1164,17 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 10,
     paddingVertical: 4,
+  },
+  galleryDownloadBtn: {
+    position: 'absolute',
+    top: 200,
+    right: 10,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(30,64,175,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   galleryBadgeTxt: {
     color: '#FFFFFF',

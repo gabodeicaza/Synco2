@@ -3872,6 +3872,19 @@ export const api = {
     return { blob: await res.blob(), filename: (m && m[1]) || `reporte_${period}.docx` };
   },
 
+  /** Word de UNA foto de un reporte (logo DIRAC, foto grande e info completa). */
+  downloadReportPhotoDocx: async (rid: string, idx: number): Promise<{ blob: Blob; filename: string }> => {
+    const tok = await getToken();
+    const res = await fetch(`${BASE}/reports/${rid}/photo/${idx}/export.docx`, {
+      method: 'GET',
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, await _downloadErrorMessage(res, 'Error al descargar el Word de la foto'));
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="?([^"]+)"?/);
+    return { blob: await res.blob(), filename: (m && m[1]) || `foto_${idx + 1}.docx` };
+  },
+
   downloadReportsFotosDocx: async (pid: string, period: string, opts?: any): Promise<{ blob: Blob; filename: string }> => {
     const tok = await getToken();
     const qs = new URLSearchParams({ period });
