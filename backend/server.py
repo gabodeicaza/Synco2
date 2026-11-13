@@ -26,7 +26,7 @@ import unicodedata
 from pathlib import Path
 from datetime import datetime, timezone, timedelta, date
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
-from typing import List, Optional, Literal, Any, Callable, Tuple, Dict
+from typing import List, Optional, Literal, Any, Callable, Tuple, Dict, Iterable
 try:
     from zoneinfo import ZoneInfo  # Python 3.9+
     MX_TZ = ZoneInfo("America/Mexico_City")
@@ -2334,6 +2334,7 @@ async def startup_event():
     # tumbaría el arranque del server.
     await _crear_indice(db.location_nodes, "id")
     await _crear_indice(db.reports, "id")
+    await _crear_indice(db[fotos_store.COLECCION], [("report_id", 1), ("idx", 1)], unique=True)
     await _crear_indice(db.areas, "id")
     await _crear_indice(db.channels, "id")
     await _crear_indice(db.events, "id")
@@ -11455,10 +11456,11 @@ async def list_reportes_semana_presentacion(pid: str, pres_id: str, user: dict =
     desde = datetime.combine(end_d - timedelta(days=6), datetime.min.time(), tzinfo=timezone.utc)
     hasta = datetime.combine(end_d + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
     proj = {"_id": 0, "id": 1, "title": 1, "created_at": 1, "node_path_names": 1, "area_name": 1,
-            "severidad": 1, "captured_by_name": 1, "images": 1, "actividades": 1}
-    items = await db.reports.find(
-        {"project_id": pid, "created_at": {"$gte": desde, "$lt": hasta}}, proj,
-    ).sort("created_at", -1).to_list(length=1000)
+            "severidad": 1, "captured_by_name": 1, "actividades": 1, "n_fotos": EXPR_N_FOTOS}
+    items = await db.reports.aggregate([
+        {"$match": {"project_id": pid, "created_at": {"$gte": desde, "$lt": hasta}}},
+        {"$sort": {"created_at": -1}}, {"$limit": 1000}, {"$project": proj},
+    ]).to_list(length=1000)
     out = []
     for r in items:
         path = r.get("node_path_names") or []
@@ -11470,7 +11472,7 @@ async def list_reportes_semana_presentacion(pid: str, pres_id: str, user: dict =
             "severidad": _normalize_severidad_list(r.get("severidad")),
             "capturado_por": r.get("captured_by_name"),
             "fecha": r["created_at"].isoformat() if r.get("created_at") else None,
-            "n_fotos": len(r.get("images") or []),
+            "n_fotos": r.get("n_fotos") or 0,
         })
     return out
 
@@ -11555,13 +11557,14 @@ async def list_fotos_semana_presentacion(
         raise HTTPException(400, "La presentación tiene una fecha inválida")
     desde = datetime.combine(end_d - timedelta(days=6), datetime.min.time(), tzinfo=timezone.utc)
     hasta = datetime.combine(end_d + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
-    q: dict = {"project_id": pid, "created_at": {"$gte": desde, "$lt": hasta}, "images.0": {"$exists": True}}
+    q: dict = {"project_id": pid, "created_at": {"$gte": desde, "$lt": hasta}}
     if node_id:
         q["$or"] = await _filtro_reportes_de_nodo(pid, node_id)
-    reps = await db.reports.find(q, {
-        "_id": 0, "id": 1, "title": 1, "created_at": 1, "node_path_names": 1, "images": 1, "photo_captions": 1,
-        "actividades": 1,
+    reps = await db.reports.find(_con_fotos(q), {
+        "_id": 0, "id": 1, "title": 1, "created_at": 1, "node_path_names": 1, "images": 1, "n_images": 1,
+        "photo_captions": 1, "actividades": 1,
     }).sort("created_at", -1).to_list(length=500)
+    await fotos_store.hidratar(db, reps)
     pend = []
     for r in reps:
         path = r.get("node_path_names") or []
@@ -12025,14 +12028,15 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
                         {"_id": 0, "actividades": 1, "node_id": 1, "node_path_names": 1},
                     ).sort("created_at", -1).to_list(length=60)
                     b_["actividades"] = _actividades_desde_reportes(_reps_act, b_["node_id"])
-                q_: dict = {"project_id": pid, "created_at": {"$gte": _d0, "$lt": _d1}, "images.0": {"$exists": True}}
+                q_: dict = {"project_id": pid, "created_at": {"$gte": _d0, "$lt": _d1}}
                 if b_.get("node_id"):
                     q_["$or"] = await _filtro_reportes_de_nodo(pid, b_["node_id"], _cache_nodos)
+                q_ = _con_fotos(q_)
                 usadas = {(f.get("report_id"), f.get("index")) for f in (b_.get("fotos") or []) if f.get("report_id")}
                 nuevas_ = []
                 async for r_ in db.reports.aggregate([
                     {"$match": q_}, {"$sort": {"created_at": -1}}, {"$limit": 60},
-                    {"$project": {"_id": 0, "id": 1, "photo_captions": 1, "n": {"$size": {"$ifNull": ["$images", []]}}}}]):
+                    {"$project": {"_id": 0, "id": 1, "photo_captions": 1, "n": EXPR_N_FOTOS}}]):
                     for i_ in range(r_["n"]):
                         if (r_["id"], i_) not in usadas and len(b_.get("fotos") or []) + len(nuevas_) < 8:
                             caps_ = r_.get("photo_captions") or []
@@ -12046,7 +12050,8 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
                 if not f.get("photo") and f.get("report_id")}
     if _ref_ids:
         _rep_fotos = {r_["id"]: r_ async for r_ in db.reports.find(
-            {"id": {"$in": list(_ref_ids)}, "project_id": pid}, {"_id": 0, "id": 1, "images": 1, "photo_captions": 1})}
+            {"id": {"$in": list(_ref_ids)}, "project_id": pid}, {"_id": 0, "id": 1, "images": 1, "n_images": 1, "photo_captions": 1})}
+        await fotos_store.hidratar(db, list(_rep_fotos.values()))
         for s_ in secciones:
             if s_.get("tipo") not in ("informacion_particular", "lamina_imagenes"):
                 continue
@@ -12119,6 +12124,7 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
     if _rids:
         async for r_ in db.reports.find({"id": {"$in": _rids}, "project_id": pid}):
             reports_by_id[r_["id"]] = r_
+        await fotos_store.hidratar(db, list(reports_by_id.values()))
 
     _tipos_presentes = {s_.get("tipo") for s_ in secciones}
     if "financiero" in _tipos_presentes:
@@ -15503,6 +15509,129 @@ async def delete_report_template(tid: str, user: dict = Depends(require_role(ROL
     return {"ok": True}
 
 
+# <<FOTOS_STORE
+class fotos_store:
+    """Fotos de reportes fuera del documento (colección report_photos). Ver migrar_fotos.py.
+
+    El reporte guarda solo `n_images`; cada foto vive en {report_id, idx, data}. Mientras un
+    reporte conserve `images` incrustadas (anterior a la migración) todo sigue funcionando:
+    `hidratar` solo rellena `images` cuando faltan."""
+
+    COLECCION = "report_photos"
+
+    @staticmethod
+    async def asegurar_indices(db) -> None:
+        """Índice único (report_id, idx): una foto por posición y lectura rápida por reporte."""
+        await db[fotos_store.COLECCION].create_index([("report_id", 1), ("idx", 1)], unique=True)
+
+
+    @staticmethod
+    async def guardar(db, rid: str, images: Optional[List[str]]) -> int:
+        """Reemplaza TODAS las fotos del reporte `rid` y devuelve cuántas quedaron.
+
+        Inserta primero las nuevas y solo después borra las sobrantes, para no dejar el
+        reporte sin fotos si algo falla a la mitad."""
+        imgs = [im for im in (images or []) if im]
+        for i, im in enumerate(imgs):
+            await db[fotos_store.COLECCION].replace_one(
+                {"report_id": rid, "idx": i}, {"report_id": rid, "idx": i, "data": im}, upsert=True,
+            )
+        await db[fotos_store.COLECCION].delete_many({"report_id": rid, "idx": {"$gte": len(imgs)}})
+        return len(imgs)
+
+
+    @staticmethod
+    async def borrar(db, rid: str) -> None:
+        await db[fotos_store.COLECCION].delete_many({"report_id": rid})
+
+
+    @staticmethod
+    async def cargar(db, rid: str, desde: int = 0, hasta: Optional[int] = None) -> List[str]:
+        """Fotos del reporte en orden. `desde`/`hasta` (índices, hasta exclusivo) limitan el rango."""
+        q: dict = {"report_id": rid}
+        if desde or hasta is not None:
+            q["idx"] = {"$gte": desde}
+            if hasta is not None:
+                q["idx"]["$lt"] = hasta
+        docs = await db[fotos_store.COLECCION].find(q, {"_id": 0, "idx": 1, "data": 1}).sort("idx", 1).to_list(length=1000)
+        return [d["data"] for d in docs]
+
+
+    @staticmethod
+    async def cargar_muchos(db, rids: Iterable[str], max_por_reporte: Optional[int] = None) -> Dict[str, List[str]]:
+        """{report_id: [fotos]} para varios reportes de una sola consulta."""
+        ids = list({r for r in rids if r})
+        out: Dict[str, List[str]] = {r: [] for r in ids}
+        if not ids:
+            return out
+        q: dict = {"report_id": {"$in": ids}}
+        if max_por_reporte is not None:
+            q["idx"] = {"$lt": max_por_reporte}
+        async for d in db[fotos_store.COLECCION].find(q, {"_id": 0, "report_id": 1, "idx": 1, "data": 1}).sort([("report_id", 1), ("idx", 1)]):
+            out[d["report_id"]].append(d["data"])
+        return out
+
+
+    @staticmethod
+    async def hidratar(db, docs: List[dict], max_por_reporte: Optional[int] = None) -> List[dict]:
+        """Rellena `images` en los reportes que ya no las traen incrustadas.
+
+        - Con `images` incrustadas (reporte aún sin migrar): no se toca nada.
+        - Con `n_images` > 0 y sin `images`: se cargan de `report_photos`.
+        Modifica y devuelve la misma lista."""
+        faltan = [d for d in docs if not d.get("images") and (d.get("n_images") or 0) > 0 and d.get("id")]
+        if not faltan:
+            return docs
+        fotos = await fotos_store.cargar_muchos(db, (d["id"] for d in faltan), max_por_reporte)
+        for d in faltan:
+            # Se corta a `n_images`: descarta cualquier foto sobrante de una edición anterior.
+            d["images"] = fotos.get(d["id"], [])[: d["n_images"]]
+        return docs
+
+
+    @staticmethod
+    async def hidratar_uno(db, doc: Optional[dict], max_por_reporte: Optional[int] = None) -> Optional[dict]:
+        if doc:
+            await fotos_store.hidratar(db, [doc], max_por_reporte)
+        return doc
+
+
+    @staticmethod
+    async def de_reportes(db, rids, max_por_reporte: Optional[int] = None) -> Dict[str, List[str]]:
+        """{id: [fotos]} de varios reportes, estén incrustadas o en report_photos."""
+        ids = list({r for r in rids if r})
+        if not ids:
+            return {}
+        docs = await db.reports.find(
+            {"id": {"$in": ids}}, {"_id": 0, "id": 1, "images": 1, "n_images": 1},
+        ).to_list(length=len(ids))
+        await fotos_store.hidratar(db, docs, max_por_reporte)
+        out: Dict[str, List[str]] = {}
+        for d in docs:
+            imgs = d.get("images") or []
+            out[d["id"]] = imgs[:max_por_reporte] if max_por_reporte else imgs
+        return out
+
+    @staticmethod
+    def cantidad(doc: dict) -> int:
+        """Número de fotos del reporte, sin cargarlas (incrustadas o fuera)."""
+        n = doc.get("n_images")
+        if isinstance(n, int):
+            return n
+        return len(doc.get("images") or [])
+# FOTOS_STORE>>
+
+# Reporte "con fotos" (incrustadas o ya fuera) y su número de fotos SIN cargarlas.
+REPORTE_CON_FOTOS = {"$or": [{"images.0": {"$exists": True}}, {"n_images": {"$gt": 0}}]}
+EXPR_N_FOTOS = {"$ifNull": ["$n_images", {"$size": {"$ifNull": ["$images", []]}}]}
+
+
+def _con_fotos(q: dict) -> dict:
+    """Agrega a una consulta la condición "el reporte tiene fotos" (sin pisar su propio $or)."""
+    return {"$and": [q, REPORTE_CON_FOTOS]}
+
+
+
 @api.post("/reports")
 async def create_report(body: ReportIn, user: dict = Depends(current_user)):
     if user["role"] not in (ROLE_ESPECIALISTA, ROLE_COORD, ROLE_SUB, ROLE_JEFE):
@@ -15515,23 +15644,33 @@ async def create_report(body: ReportIn, user: dict = Depends(current_user)):
         existing = await db.reports.find_one({"client_id": body.client_id})
         if existing:
             existing.pop("_id", None)
+            await fotos_store.hidratar_uno(db, existing)
             return existing
     doc, node, path_names = await _preparar_doc_reporte(body, user)
     if body.client_id:
         # Solo se agrega si hay valor: el índice es sparse, y una clave con
         # `None` explícito en todos los docs rompería esa exclusión.
         doc["client_id"] = body.client_id
+    # Las fotos se guardan aparte (colección report_photos): el reporte solo lleva `n_images`.
+    fotos_reporte = doc.pop("images", None) or []
+    doc["n_images"] = await fotos_store.guardar(db, doc["id"], fotos_reporte)
     try:
         await db.reports.insert_one(doc)
     except DuplicateKeyError:
         # Dos reintentos casi simultáneos con el mismo client_id (ej. flush
         # automático y un tap manual de "reintentar" a la vez).
+        await fotos_store.borrar(db, doc["id"])
         existing = await db.reports.find_one({"client_id": body.client_id})
         if existing:
             existing.pop("_id", None)
+            await fotos_store.hidratar_uno(db, existing)
             return existing
         raise
+    except Exception:
+        await fotos_store.borrar(db, doc["id"])
+        raise
     doc.pop("_id", None)
+    doc["images"] = fotos_reporte  # la respuesta conserva el contrato anterior
     await _agendar_avisos_reporte_nuevo(doc, body, user, node, path_names)
     return doc
 
@@ -15593,8 +15732,12 @@ async def update_report(rid: str, body: ReportIn, user: dict = Depends(current_u
     if r.get("client_id"):
         doc["client_id"] = r["client_id"]
     doc["edited_at"] = datetime.now(timezone.utc)
+    # Fotos aparte; `replace_one` con el documento sin `images` también quita las incrustadas.
+    fotos_reporte = doc.pop("images", None) or []
+    doc["n_images"] = await fotos_store.guardar(db, rid, fotos_reporte)
     await db.reports.replace_one({"id": rid}, doc)
     doc.pop("_id", None)
+    doc["images"] = fotos_reporte
     return doc
 
 
@@ -17286,7 +17429,7 @@ async def list_reports(pid: str, user: dict = Depends(current_user)):
         {"$match": q},
         {"$sort": {"created_at": -1}},
         {"$limit": 2000},
-        {"$addFields": {"images_count": {"$size": {"$ifNull": ["$images", []]}}}},
+        {"$addFields": {"images_count": EXPR_N_FOTOS}},
         {"$project": {"images": 0}},
     ]).to_list(length=2000)
     for it in items:
@@ -17531,11 +17674,13 @@ async def reports_feed(
         {"$skip": safe_skip},
         {"$limit": safe_limit},
         {"$addFields": {
-            "images_count": {"$size": {"$ifNull": ["$images", []]}},
+            "images_count": EXPR_N_FOTOS,
             "images": {"$slice": [{"$ifNull": ["$images", []]}, 1]},
         }},
     ]
     raw_items = await db.reports.aggregate(pipeline_items).to_list(length=safe_limit)
+    # Reportes con fotos fuera del documento y sin miniatura guardada: trae solo su primera foto.
+    await fotos_store.hidratar(db, [i for i in raw_items if not i.get("thumbnail_base64")], 1)
 
     # Fallback: thumbnails de reportes legacy sin `thumbnail_base64` persistido.
     # Bloqueante (Pillow) — se ejecuta una sola vez en un thread aparte para
@@ -17643,10 +17788,11 @@ async def _imagenes_reportes(pid: str, ini: datetime, fin: datetime, ubicacion: 
     proj = {"_id": 0, "id": 1, "title": 1, "created_at": 1, "node_id": 1, "node_path_names": 1,
             "area_name": 1, "captured_by_name": 1, "actividades": 1, "observaciones": 1,
             "incidencias": 1, "photo_captions": 1, "measurement_value": 1,
-            "n": {"$size": {"$ifNull": ["$images", []]}}}
-    match = {"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}, "images.0": {"$exists": True}}
+            "n": EXPR_N_FOTOS}
+    match = {"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}}
     if ubicacion:
         match["$or"] = [{"node_id": ubicacion}, {"node_path_ids": ubicacion}]
+    match = _con_fotos(match)
     reps = await db.reports.aggregate([
         {"$match": match},
         {"$project": proj},
@@ -17728,10 +17874,7 @@ async def list_imagenes_hub(
         if len(pagina) >= safe_limit:
             break
     ids = list({r["id"] for r, _ in pagina})
-    imgs_por_id = {}
-    if ids:
-        async for d in db.reports.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "images": 1}):
-            imgs_por_id[d["id"]] = d.get("images") or []
+    imgs_por_id = await fotos_store.de_reportes(db, ids) if ids else {}
 
     def _armar():
         out = []
@@ -17781,12 +17924,12 @@ async def export_imagenes_zip(
     usados: set = set()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
         for r in reps:
-            doc = await db.reports.find_one({"id": r["id"]}, {"_id": 0, "images": 1})
+            imgs_zip = (await fotos_store.de_reportes(db, [r["id"]])).get(r["id"], [])
             path = r.get("node_path_names") or ["Sin nodo"]
             carpeta = "/".join(_imagenes_nombre_seguro(x, 40) for x in path)
             stamp = _imagenes_fecha_local(r.get("created_at"), zona).replace(":", "").replace(" ", "_")
             titulo = _imagenes_nombre_seguro(r.get("title") or r.get("actividades") or "reporte", 40)
-            for i, im in enumerate((doc or {}).get("images") or []):
+            for i, im in enumerate(imgs_zip):
                 try:
                     cab = im.split(",", 1)[0].lower() if im.startswith("data:") else ""
                     ext = "png" if "png" in cab else "webp" if "webp" in cab else "jpg"
@@ -17813,11 +17956,17 @@ async def get_imagen_hub(
 ):
     """La foto completa (data URL) de un reporte, para el visor del hub."""
     await ensure_project_access(user, pid)
-    r = await db.reports.find_one({"id": rid, "project_id": pid}, {"_id": 0, "images": 1})
-    imgs = (r or {}).get("images") or []
-    if idx < 0 or idx >= len(imgs):
+    r = await db.reports.find_one({"id": rid, "project_id": pid}, {"_id": 0, "id": 1, "images": 1, "n_images": 1})
+    foto = None
+    if r and r.get("images"):
+        if 0 <= idx < len(r["images"]):
+            foto = r["images"][idx]
+    elif r and 0 <= idx < (r.get("n_images") or 0):
+        fotos = await fotos_store.cargar(db, rid, idx, idx + 1)
+        foto = fotos[0] if fotos else None
+    if foto is None:
         raise HTTPException(404, "La imagen no existe")
-    return {"image": imgs[idx]}
+    return {"image": foto}
 
 
 @api.get("/reports/{rid}")
@@ -17829,6 +17978,7 @@ async def get_report(rid: str, user: dict = Depends(current_user)):
     # Scope check
     # Sub-coordinador / Especialista sin scope: acceso GLOBAL (sin filtro).
     r.pop("_id", None)
+    await fotos_store.hidratar_uno(db, r)
     r["severidad"] = _normalize_severidad_list(r.get("severidad"))
     r["gravedad"] = _normalize_gravedad(r.get("gravedad"))
     return r
@@ -17847,6 +17997,7 @@ async def get_report_collage(rid: str, user: dict = Depends(current_user)):
     if not r:
         raise HTTPException(404, "Reporte no existe")
     await ensure_project_access(user, r["project_id"])
+    await fotos_store.hidratar_uno(db, r, 4)
     imgs = (r.get("images") or [])[:4]
     if not imgs:
         raise HTTPException(404, "El reporte no tiene fotografías")
@@ -17929,6 +18080,7 @@ async def delete_report(rid: str, user: dict = Depends(current_user)):
     if user["role"] != ROLE_COORD and r["captured_by"] != user["id"]:
         raise HTTPException(403, "Solo el autor o un Coordinador General puede borrar")
     await db.reports.delete_one({"id": rid})
+    await fotos_store.borrar(db, rid)
     return {"ok": True}
 
 
@@ -17957,7 +18109,7 @@ async def patch_report_captions(
     # Sanitizamos: máximo 160 chars por caption y sólo se guardan hasta el
     # número real de imágenes que tiene el reporte (tope duro = 2 en export).
     raw_caps = body.photo_captions or []
-    total_imgs = len(r.get("images") or [])
+    total_imgs = fotos_store.cantidad(r)
     cleaned = []
     for i, c in enumerate(raw_caps[:total_imgs]):
         s = (c or "").strip()
@@ -17968,7 +18120,7 @@ async def patch_report_captions(
         {"id": rid},
         {"$set": {"photo_captions": cleaned}},
     )
-    updated = await db.reports.find_one({"id": rid}, {"_id": 0})
+    updated = await fotos_store.hidratar_uno(db, await db.reports.find_one({"id": rid}, {"_id": 0}))
     return updated
 
 
@@ -18001,7 +18153,7 @@ async def patch_report_severity(
         {"id": rid},
         {"$set": {"severidad": sev_list}},
     )
-    updated = await db.reports.find_one({"id": rid}, {"_id": 0})
+    updated = await fotos_store.hidratar_uno(db, await db.reports.find_one({"id": rid}, {"_id": 0}))
     return updated
 
 
@@ -18024,7 +18176,7 @@ async def patch_report_gravedad(
     if not (is_author or is_mgmt):
         raise HTTPException(403, "No tienes permiso para cambiar la gravedad de este reporte")
     await db.reports.update_one({"id": rid}, {"$set": {"gravedad": body.gravedad}})
-    return await db.reports.find_one({"id": rid}, {"_id": 0})
+    return await fotos_store.hidratar_uno(db, await db.reports.find_one({"id": rid}, {"_id": 0}))
 
 
 # --- Edición del semáforo de cada actividad -----------------------------------
@@ -18055,7 +18207,7 @@ async def patch_report_actividades_gravedad(
         {"id": rid},
         {"$set": {"actividades_items": items, "gravedad": _gravedad_maxima(items)}},
     )
-    return await db.reports.find_one({"id": rid}, {"_id": 0})
+    return await fotos_store.hidratar_uno(db, await db.reports.find_one({"id": rid}, {"_id": 0}))
 
 
 # --- Edición del contenido (actividades y observaciones) ---------------------
@@ -18094,7 +18246,7 @@ async def patch_report_contenido(
         raise HTTPException(400, "Nada que actualizar")
     sets["edited_at"] = datetime.now(timezone.utc)
     await db.reports.update_one({"id": rid}, {"$set": sets})
-    return await db.reports.find_one({"id": rid}, {"_id": 0})
+    return await fotos_store.hidratar_uno(db, await db.reports.find_one({"id": rid}, {"_id": 0}))
 
 
 # --- Edición de una entrada de Fuerza de Trabajo/Maquinaria -----------------
@@ -18127,7 +18279,7 @@ async def patch_report_workforce_entry(
     else:
         entries.pop(body.index)
     await db.reports.update_one({"id": rid}, {"$set": {body.field: entries}})
-    updated = await db.reports.find_one({"id": rid}, {"_id": 0})
+    updated = await fotos_store.hidratar_uno(db, await db.reports.find_one({"id": rid}, {"_id": 0}))
     return updated
 
 
@@ -19793,7 +19945,7 @@ def _informe_bloque_de_reporte(rep: dict, project: Optional[dict] = None) -> dic
     obs = " ".join(x for x in (_informe_limpia(rep.get("observaciones")), _informe_limpia(rep.get("incidencias"))) if x)
     caps = rep.get("photo_captions") or []
     fotos = [{"idx": i, "caption": _informe_limpia(caps[i]) if i < len(caps) else ""}
-             for i in range(len(rep.get("images") or []))]
+             for i in range(fotos_store.cantidad(rep))]
     grav = _normalize_gravedad(rep.get("gravedad"))
     return {
         "report_id": rep.get("id"),
@@ -20519,8 +20671,7 @@ async def _informe_fotos(informes: list, max_por_bloque: int) -> Dict[str, list]
     ids = list({b["report_id"] for i in informes for b in (i.get("bloques") or []) if b.get("fotos") and b.get("report_id")})
     out: Dict[str, list] = {}
     if ids and max_por_bloque > 0:
-        async for r in db.reports.find({"id": {"$in": ids}}, {"_id": 0, "id": 1, "images": 1}):
-            out[r["id"]] = (r.get("images") or [])[:max_por_bloque]
+        out = await fotos_store.de_reportes(db, ids, max_por_bloque)
     return out
 
 
@@ -27779,6 +27930,7 @@ async def _gather_export_data(
     role = user["role"]
 
     reports = await db.reports.find(q).to_list(length=20000)
+    await fotos_store.hidratar(db, reports)
     _quitar_emoji_reportes(reports)
     reports_by_node: dict = {}
     for r in reports:
@@ -30802,7 +30954,7 @@ async def export_reports_docx(
 
             # ---- Descripciones por fotografía ----
             captions = r.get("photo_captions") or []
-            images_count = len(r.get("images") or [])
+            images_count = fotos_store.cantidad(r)
             # Usamos el máximo real detectado, con mínimo 2 (spec del usuario).
             slots = max(2, images_count, len(captions))
             has_any_caption = False
@@ -31459,6 +31611,7 @@ async def export_report_photo_docx(
         raise HTTPException(404, "Reporte no existe")
     await ensure_project_access(user, r["project_id"])
     r.pop("_id", None)
+    await fotos_store.hidratar_uno(db, r)
     imgs = r.get("images") or []
     if idx < 0 or idx >= max(len(imgs), 1):
         raise HTTPException(404, "La imagen no existe")
