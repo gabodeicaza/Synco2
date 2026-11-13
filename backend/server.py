@@ -12481,7 +12481,11 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
             slide = _clone_membrete()
             _encabezado(slide, "TRAZO")
             if general_images:
-                add_picture_b64(slide, general_images[0], MARGIN_X, TOP_MARGIN, content_w, SH - TOP_MARGIN - BOTTOM_MARGIN)
+                # Como en el informe de referencia: el mapa llena TODO el espacio bajo la
+                # franja del membrete (a sangre, sin márgenes), recortado sin deformar —
+                # cubre también las barras inferiores del membrete.
+                _y_mapa = int(SH * 0.1117)
+                _add_picture_cover(slide, general_images[0], 0, _y_mapa, SW, int(SH - _y_mapa))
             else:
                 add_text(slide, MARGIN_X, TOP_MARGIN, content_w, _Cm(1), "Sin imagen de mapa general configurada.",
                          size=13, color=MUTED_RGB, align=_PP_ALIGN.CENTER)
