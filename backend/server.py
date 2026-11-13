@@ -22543,6 +22543,24 @@ def _normalize_area_name(
     return capitalizar_es(canon)
 
 
+AREA_OBRA_CIVIL = "OBRA CIVIL"
+AREA_SUPERVISION = "SUPERVISIÓN"
+
+
+def _area_grupo_informe(area_name: Optional[str], user_role: Optional[str] = None,
+                        user_area: Optional[str] = None) -> str:
+    """Área tal como se agrupa en los informes: "OBRA CIVIL" por un lado y
+    TODAS las demás disciplinas juntas bajo "SUPERVISIÓN"."""
+    nombre = _normalize_area_name(area_name, user_role=user_role, user_area=user_area)
+    return AREA_OBRA_CIVIL if (nombre or "").strip().upper() == AREA_OBRA_CIVIL else AREA_SUPERVISION
+
+
+def _orden_areas_informe(claves) -> List[str]:
+    """Obra civil primero y después supervisión (el resto, alfabético)."""
+    return sorted(claves, key=lambda a: (0 if (a or "").upper() == AREA_OBRA_CIVIL else 1, (a or "").lower()))
+
+
+
 
 # ============================================================================
 # Logo institucional por defecto (DIRAC) — cache en memoria.
@@ -26911,7 +26929,7 @@ async def export_reports_pdf(
                 return
             _banda_pdf["t"] = "INFORMACIÓN PARTICULAR"
             if totals or has_persistent_content:
-                _indice_mark(f"sub:{subtramo_id}", f"Resumen · {subtramo_node.get('name') or 'Subtramo'}")
+                _indice_mark(f"sub:{subtramo_id}", f"Información particular · {subtramo_node.get('name') or 'Subtramo'}")
                 personal_rows = (totals or {}).get("personal") or []
                 maquinaria_rows = (totals or {}).get("maquinaria") or []
                 if es_intertramo:
@@ -26954,7 +26972,7 @@ async def export_reports_pdf(
                 # Misma estación (mismo "ESTACIÓN N.", mismo nombre), segunda
                 # hoja con SOLO lo capturado en el turno nocturno.
                 _indice_mark(f"sub-noche:{subtramo_id}",
-                             f"Resumen · {subtramo_node.get('name') or 'Subtramo'} · {TURNO_NOCTURNO_ETIQUETA.title()}")
+                             f"Información particular · {subtramo_node.get('name') or 'Subtramo'} · {TURNO_NOCTURNO_ETIQUETA.title()}")
                 _resto = draw_subtramo_summary_page(
                     subtramo_node, _noche.get("personal") or [], _noche.get("maquinaria") or [],
                     actividades_noche_by_subtramo.get(subtramo_id) or [],
@@ -27025,9 +27043,9 @@ async def export_reports_pdf(
             def _bucket_key_for_report(_r: dict) -> str:
                 _aid = _r.get("area_id")
                 if not _aid:
-                    return "SIN ÁREA"
+                    return AREA_SUPERVISION
                 _a = areas_by_id.get(_aid) or {}
-                return _normalize_area_name(_a.get("name"), user_role=user.get("role"), user_area=user.get("area"))
+                return _area_grupo_informe(_a.get("name"), user_role=user.get("role"), user_area=user.get("area"))
 
             # Dos buckets paralelos: `reports_by_area` (narrativa, solo para
             # fotos) y `reports_by_area_all` (decide qué Áreas existen y
@@ -27046,7 +27064,7 @@ async def export_reports_pdf(
             # Orden estable de áreas (alfabético por nombre)
             def _area_name(bk: str) -> str:
                 return bk or "SIN ÁREA"
-            ordered_area_ids = sorted(reports_by_area_all.keys(), key=lambda a: _area_name(a))
+            ordered_area_ids = _orden_areas_informe(reports_by_area_all.keys())
 
             for aid in ordered_area_ids:
                 area_reps = reports_by_area.get(aid) or []  # narrativa: puede venir vacía (sin fotos)
@@ -27232,7 +27250,7 @@ async def export_reports_pdf(
             if not _texts:
                 continue
             _area = areas_by_id.get(_aid) or {}
-            _bucket = _normalize_area_name(
+            _bucket = _area_grupo_informe(
                 _area.get("name"), user_role=user.get("role"), user_area=user.get("area"),
             ) or "SIN ÁREA"
             if _bucket in printed_area_buckets:
@@ -33301,7 +33319,7 @@ async def export_reports_pptx(
             _banda_actual[0] = "INFORMACIÓN PARTICULAR"
             if _hay_dia:
                 _acts_sub = _acts_base or (["Sin actividades"] if forzar else [])
-                _indice_mark(f"sub:{subtramo_id}", f"Resumen · {subtramo_node.get('name') or 'Subtramo'}")
+                _indice_mark(f"sub:{subtramo_id}", f"Información particular · {subtramo_node.get('name') or 'Subtramo'}")
                 if es_intertramo:
                     draw_intertramo_summary_slide(
                         subtramo_node, personal_rows, maquinaria_rows,
@@ -33336,7 +33354,7 @@ async def export_reports_pptx(
                 # Misma estación (mismo "ESTACIÓN N.", mismo nombre), segunda
                 # slide con SOLO lo capturado en el turno nocturno.
                 _indice_mark(f"sub-noche:{subtramo_id}",
-                             f"Resumen · {subtramo_node.get('name') or 'Subtramo'} · {TURNO_NOCTURNO_ETIQUETA.title()}")
+                             f"Información particular · {subtramo_node.get('name') or 'Subtramo'} · {TURNO_NOCTURNO_ETIQUETA.title()}")
                 _resto = draw_subtramo_summary_slide(
                     subtramo_node, _noche.get("personal") or [], _noche.get("maquinaria") or [],
                     actividades_noche_by_subtramo.get(subtramo_id) or [],
@@ -33955,8 +33973,8 @@ async def export_reports_pptx(
             def _bucket_key_for_report_slides(_r: dict) -> str:
                 _aid_r = _r.get("area_id")
                 if not _aid_r:
-                    return "SIN ÁREA"
-                return _normalize_area_name(
+                    return AREA_SUPERVISION
+                return _area_grupo_informe(
                     (areas_by_id.get(_aid_r) or {}).get("name"),
                     user_role=user.get("role"),
                     user_area=user.get("area"),
@@ -33971,7 +33989,7 @@ async def export_reports_pptx(
             reps_by_area_all: dict = {}
             for r in node_reps_all:
                 reps_by_area_all.setdefault(_bucket_key_for_report_slides(r), []).append(r)
-            _sorted_area_ids = sorted(reps_by_area_all.keys(), key=lambda a: a.lower())
+            _sorted_area_ids = _orden_areas_informe(reps_by_area_all.keys())
             for _area_i, bkey in enumerate(_sorted_area_ids):
                 area_reps = reps_by_area.get(bkey) or []  # narrativa: puede venir vacía (sin fotos)
                 area_reps_all = reps_by_area_all[bkey]
@@ -34052,7 +34070,7 @@ async def export_reports_pptx(
             if not _texts:
                 continue
             _area = areas_by_id.get(_aid) or {}
-            _bucket = _normalize_area_name(
+            _bucket = _area_grupo_informe(
                 _area.get("name"), user_role=user.get("role"), user_area=user.get("area"),
             ) or "SIN ÁREA"
             if _bucket in printed_area_buckets:
