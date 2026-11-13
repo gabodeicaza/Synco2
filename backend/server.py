@@ -2457,21 +2457,9 @@ async def startup_event():
     except Exception as e:
         log.warning(f"[seed] error sembrando report_templates: {e}")
 
-    # --- Migración one-shot: reconcilia campos de plantillas de sistema que
-    # cambiaron de definición (quitar "Elemento" duplicado, agregar opción
-    # "N/A") — el seed de arriba es solo insert-si-falta-el-code, así que un
-    # ambiente ya sembrado se quedaría con la definición vieja sin esto.
-    try:
-        _RECONCILE_TEMPLATE_CODES = {"calidad_colados", "calidad_acero", "calidad_revision_acero"}
-        for tpl in SEED_REPORT_TEMPLATES:
-            if tpl["code"] not in _RECONCILE_TEMPLATE_CODES:
-                continue
-            await db.report_templates.update_one(
-                {"code": tpl["code"]},
-                {"$set": {"fields": tpl["fields"], "name": tpl["name"], "category": tpl["category"]}},
-            )
-    except Exception as e:
-        log.warning(f"[migrate] error reconciliando report_templates: {e}")
+    # (Se eliminó la "reconciliación" de plantillas de calidad que corría en cada
+    # arranque y pisaba las ediciones hechas desde la app. Las plantillas ya
+    # sembradas NO se vuelven a tocar: el seed solo inserta si falta el `code`.)
 
     # --- Migración one-shot: asegurar canal General + asignar channel_id a
     # mensajes legacy creados antes del refactor de canales.
