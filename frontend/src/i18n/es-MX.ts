@@ -2180,6 +2180,8 @@ export const esMX = {
     bitacoraPorDisciplina: 'Bitácora por disciplina',
     nota: 'nota',
     agregarNota: 'Agregar nota',
+    seguimientoDisciplinas: 'Seguimiento a estudios y análisis',
+    seguimientoDisciplinasDesc: '% de avance de las 10 disciplinas, global y por estación, para la Presentación',
     sinNotasDe: 'Sin notas de',
     nuevaActividad: 'Nueva actividad',
     nombre: 'Nombre',

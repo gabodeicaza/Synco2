@@ -19,6 +19,7 @@ import { colors, radius, shadow, spacing, contrastText } from '@/src/theme';
 import { Button } from '@/src/components/Button';
 import { ScreenHeader } from '@/src/components/ScreenHeader';
 import EstudiosMatricesModal from '@/src/components/EstudiosMatricesModal';
+import EstudiosDisciplinasModal from '@/src/components/EstudiosDisciplinasModal';
 import { useAuth } from '@/src/auth-context';
 import { ROLE_JEFE } from '@/src/utils/roles';
 
@@ -28,6 +29,7 @@ export default function EstudiosProyectoScreen({ projectId }: { projectId: strin
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
   const [matricesOpen, setMatricesOpen] = useState(false);
+  const [disciplinasOpen, setDisciplinasOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [project, setProject] = useState<Project | null>(null);
   const [actividades, setActividades] = useState<EstudioActividad[]>([]);
@@ -163,6 +165,16 @@ export default function EstudiosProyectoScreen({ projectId }: { projectId: strin
           <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
         </Pressable>
         <EstudiosMatricesModal projectId={projectId} visible={matricesOpen} onClose={() => setMatricesOpen(false)} puedeEscribir={user?.role !== ROLE_JEFE} />
+
+        <Pressable accessibilityRole="button" onPress={() => setDisciplinasOpen(true)} style={[styles.card, { flexDirection: 'row', alignItems: 'center', gap: 10, padding: spacing.md }]}>
+          <Ionicons name="stats-chart-outline" size={20} color={colors.primary} />
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.actNombre, { width: 'auto' }]}>{t('estudiosProyecto.seguimientoDisciplinas')}</Text>
+            <Text style={styles.emptyTxt}>{t('estudiosProyecto.seguimientoDisciplinasDesc')}</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        </Pressable>
+        <EstudiosDisciplinasModal projectId={projectId} visible={disciplinasOpen} onClose={() => setDisciplinasOpen(false)} puedeEscribir={user?.role !== ROLE_JEFE} />
 
         {/* === Panel superior: avance por actividad === */}
         <View style={styles.sectionHeaderRow}>
