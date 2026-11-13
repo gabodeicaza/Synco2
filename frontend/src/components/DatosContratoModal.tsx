@@ -50,15 +50,27 @@ export function DatosContratoModal({
   const [bloque, setBloque] = useState<Bloque>('obra');
   const [draft, setDraft] = useState<DatosContrato>({});
   const [saving, setSaving] = useState(false);
+  const [desdeDirac, setDesdeDirac] = useState(false);
 
   useEffect(() => {
-    if (visible) {
-      setDraft({
-        obra: { ...(project?.datos_contrato?.obra || {}) },
-        supervision: { ...(project?.datos_contrato?.supervision || {}) },
-      });
-      setBloque('obra');
+    if (!visible) return;
+    setDraft({
+      obra: { ...(project?.datos_contrato?.obra || {}) },
+      supervision: { ...(project?.datos_contrato?.supervision || {}) },
+    });
+    setBloque('obra');
+    setDesdeDirac(false);
+    // Si el proyecto está conectado a Dirac, SUPERVISIÓN se llena con los datos del contrato
+    // en Dirac (lo que Dirac no trae se conserva de lo capturado).
+    let vivo = true;
+    if (project?.id) {
+      api.diracDatosContrato(project.id).then((r) => {
+        if (!vivo || !r?.aplica || !r.supervision) return;
+        setDraft((d) => ({ ...d, supervision: { ...(d.supervision || {}), ...r.supervision } }));
+        setDesdeDirac(true);
+      }).catch(() => {});
     }
+    return () => { vivo = false; };
   }, [visible, project]);
 
   function setCampo(key: Campo, value: string) {
@@ -96,6 +108,7 @@ export function DatosContratoModal({
               <Text style={styles.title}>Datos de contrato</Text>
               <Text style={styles.subtitle}>
                 Alimentan la diapositiva "Datos de contrato" del informe PowerPoint. En blanco, la obra usa los datos base del proyecto.
+                {desdeDirac ? ' SUPERVISIÓN se llenó con los datos del contrato en Dirac.' : ''}
               </Text>
             </View>
             <Pressable accessibilityRole="button" accessibilityLabel="Cerrar" onPress={() => !saving && onClose()} hitSlop={10}>

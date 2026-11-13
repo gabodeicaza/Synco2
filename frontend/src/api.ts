@@ -3762,6 +3762,8 @@ export const api = {
   // Solo responde con datos si el proyecto es el del contrato de Dirac ({ aplica: false } si no).
   diracProyecto: (pid: string, refresh = false) =>
     request<{ aplica: boolean; datos?: any; analisis?: any }>('GET', `/projects/${pid}/dirac${refresh ? '?refresh=true' : ''}`),
+  diracDatosContrato: (pid: string) =>
+    request<{ aplica: boolean; supervision?: Record<string, string> }>('GET', `/projects/${pid}/dirac/datos-contrato`),
   diracConfig: (pid: string) => request<any>('GET', `/projects/${pid}/dirac/config`),
   diracConfigGuardar: (pid: string, body: { url?: string; avisos_numeros?: string[]; avisos_activo?: boolean }) =>
     request<any>('PUT', `/projects/${pid}/dirac/config`, body),

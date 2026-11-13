@@ -3413,6 +3413,17 @@ async def dirac_proyecto(pid: str, refresh: bool = False, user: dict = Depends(c
     return {"aplica": True, "datos": data, "analisis": analisis}
 
 
+@api.get("/projects/{pid}/dirac/datos-contrato")
+async def dirac_datos_contrato(pid: str, user: dict = Depends(current_user)):
+    """Bloque SUPERVISIÓN de `datos_contrato` ya armado con los datos de Dirac (para prellenar el
+    modal "Datos de contrato"). {"aplica": false} si el proyecto no está conectado a Dirac."""
+    project = await ensure_project_access(user, pid)
+    data = await _dirac_datos_proyecto(pid, project)
+    if not data or not (data.get("contrato") or {}):
+        return {"aplica": False}
+    return {"aplica": True, "supervision": _dirac_supervision_dc(data["contrato"], project)}
+
+
 class DiracConfigIn(BaseModel):
     url: Optional[str] = None            # None = no tocar; "" = desconectar
     avisos_numeros: Optional[List[str]] = None  # WhatsApp de directivos (distintos a los de los reportes)
