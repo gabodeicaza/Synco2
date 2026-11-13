@@ -8787,7 +8787,7 @@ def _pct_fmt(value) -> str:
 
 def _avance_obra_resumen(
     conceptos: List[dict], partidas: List[dict], registros: List[dict], gastos: List[dict],
-    ini: date, fin: date,
+    ini: date, fin: date, distribuciones: Optional[Dict[str, dict]] = None,
 ) -> Optional[dict]:
     """Avance del contrato de obra al corte `fin` y en la ventana [ini, fin].
 
@@ -8796,7 +8796,10 @@ def _avance_obra_resumen(
     real del contrato — es como lo imprime el reporte. EV sale de lo ya
     CONGELADO en cada registro de avance (nunca se recalcula con el precio de
     hoy) y PV del prorrateo analítico por días (mismo criterio que
-    `analisis_periodo`). Devuelve None si no hay presupuesto."""
+    `analisis_periodo`). `distribuciones` (concepto_id -> programa mensual vigente) hace que el
+    programado salga igual que en el tablero: la distribución manda sobre las fechas del concepto.
+    Devuelve None si no hay presupuesto."""
+    distribuciones = distribuciones or {}
     total = sum((_concepto_importe_efectivo(c) for c in conceptos), start=Decimal("0"))
     if total <= 0:
         return None
@@ -8847,12 +8850,13 @@ def _avance_obra_resumen(
         filas.append({"numero": len(filas) + 1, "partida": "OTRAS PARTIDAS",
                       "semanal": huerfano_s / total * cien, "acumulado": huerfano_a / total * cien})
 
-    pv_acum = sum((_prorrateo_concepto_en_ventana(c, date(1900, 1, 1), fin) for c in conceptos), start=Decimal("0"))
+    pv_acum = sum((_pv_de_concepto(c, distribuciones.get(c["id"]), date(1900, 1, 1), fin) for c in conceptos),
+                  start=Decimal("0"))
     ev_acum = sum(acum.values(), start=Decimal("0"))
 
     pv_mes: dict = {}
     for c in conceptos:
-        for punto in _curva_mensual_concepto(c):
+        for punto in _curva_planeada_concepto(c, distribuciones.get(c["id"])):
             pv_mes[punto["mes"]] = pv_mes.get(punto["mes"], Decimal("0")) + to_decimal(punto["valor"])
     ac_mes: dict = {}
     for g in gastos:
@@ -8934,9 +8938,12 @@ def _grafica_lineas_png(titulo: str, etiquetas: List[str], series: List[tuple], 
     img = _I.new("RGB", (W, H), "white")
     d, (f_txt, f_tit) = _chart_canvas(img, 22, 28)
     d.text((W / 2, 28), titulo, fill="#0F172A", font=f_tit, anchor="mm")
-    x0, x1, y0, y1 = 150, W - 60, 80, H - 150
+    x1, y0, y1 = W - 60, 80, H - 150
     vmax = max([float(v) for _, _, vals in series for v in vals] + [0.0])
     vmax = vmax_fijo or (vmax * 1.08 if vmax > 0 else 1.0)
+    # Margen izquierdo según la etiqueta más ancha del eje: con cifras grandes no se corta.
+    ancho_eti = max(int(d.textlength(formato(vmax * i / 5), font=f_txt)) for i in range(6))
+    x0 = max(150, ancho_eti + 30)
     for i in range(6):
         y = y1 - (y1 - y0) * i / 5
         d.line([(x0, y), (x1, y)], fill="#E2E8F0", width=1)
@@ -9136,6 +9143,7 @@ def _avance_obra_graficas(res: dict, fin: date, contrato: str = "obra") -> List[
         [("Programado", "#2563EB", [v / total * cien for v in c["pv"]]),
          ("Real", "#16A34A", [v / total * cien for v in c["ev"]])],
         lambda v: f"{v:.0f}%",
+        100.0 if max([float(v / total * cien) for v in (c["pv"] + c["ev"])] + [0.0]) <= 100.0 else None,
     )
     fin_png = _grafica_lineas_png(
         "Físico-financiero acumulado (millones de pesos)", etiquetas,
@@ -30109,6 +30117,7 @@ async def _gather_modulos_export_data(
             await db.registros_avance.find({"project_id": pid}).to_list(length=200000),
         )
         gastos_ao = await db.gastos_reales.find({"project_id": pid}).to_list(length=100000)
+        distribuciones_ao = await _distribuciones_vigentes(pid)
         blocks_ao: List[dict] = []
         contratos_ao: List[str] = []
         # Supervisión: si el proyecto es el contrato de Dirac, su avance sale de
@@ -30128,6 +30137,7 @@ async def _gather_modulos_export_data(
             conceptos_c, partidas_c, registros_c = por_contrato[contrato_ao]
             res_ao = _avance_obra_resumen(
                 conceptos_c, partidas_c, registros_c, gastos_ao if contrato_ao == "obra" else [], ini_d, fin_d,
+                distribuciones_ao,
             )
             if not (res_ao and (res_ao["real_pct"] or res_ao["programado_pct"])):
                 continue
