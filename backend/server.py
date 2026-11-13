@@ -11221,6 +11221,7 @@ class PresentacionPatch(BaseModel):
     fecha: Optional[str] = None
     titulo: Optional[str] = None
     periodo_financiero: Optional[Literal["mes_actual", "ultimos_3_meses", "proyecto_completo"]] = None
+    auto_fotos: Optional[bool] = None  # interruptor: completa con fotos de la semana las láminas de cada estación
 
 
 @api.post("/projects/{pid}/presentaciones")
@@ -11386,6 +11387,8 @@ async def update_presentacion(
         upd["titulo"] = v
     if body.periodo_financiero is not None:
         upd["periodo_financiero"] = body.periodo_financiero
+    if body.auto_fotos is not None:
+        upd["auto_fotos"] = body.auto_fotos
     if upd:
         upd["updated_at"] = datetime.now(timezone.utc)
         await db.presentaciones.update_one({"id": pres_id}, {"$set": upd})
@@ -11556,7 +11559,7 @@ async def revisar_presentacion(pid: str, pres_id: str, user: dict = Depends(curr
         elif tipo == "informacion_particular":
             for b in sec.get("bloques") or []:
                 nombre = b.get("titulo") or "Información particular"
-                if not (b.get("fotos") or b.get("auto_fotos")):
+                if not (b.get("fotos") or b.get("auto_fotos") or (pres.get("auto_fotos") and b.get("node_id"))):
                     _add("aviso", "Información particular", f"{nombre}: sin fotos.")
                 if not [a for a in (b.get("actividades") or []) if a.strip()]:
                     _add("aviso", "Información particular", f"{nombre}: sin actividades.")
@@ -11926,8 +11929,12 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
     secciones = sorted(pres.get("secciones") or [], key=lambda s: s.get("orden", 0))
 
     # Bloques con "completar con fotos de la semana": se agregan referencias hasta llegar a 8.
+    # Con el interruptor de la presentación (`auto_fotos`), también cuentan los bloques de estación
+    # (informacion_particular con node_id); las láminas libres de gráficas no se llenan solas.
+    _auto_global = bool(pres.get("auto_fotos"))
     _con_auto = [b_ for s_ in secciones if s_.get("tipo") in ("informacion_particular", "lamina_imagenes")
-                 for b_ in (s_.get("bloques") or []) if b_.get("auto_fotos")]
+                 for b_ in (s_.get("bloques") or [])
+                 if b_.get("auto_fotos") or (_auto_global and s_.get("tipo") == "informacion_particular" and b_.get("node_id"))]
     if _con_auto:
         try:
             _fin = date.fromisoformat(pres["fecha"])

@@ -1238,6 +1238,8 @@ export interface Presentacion {
   titulo: string;
   /** Periodo de la sección Financiero. Las presentaciones viejas no lo traen: se toma mes_actual. */
   periodo_financiero?: PeriodoFinanciero;
+  /** Interruptor: al exportar, las láminas de cada estación se completan con fotos de la semana. */
+  auto_fotos?: boolean;
   secciones: PresentacionSeccion[];
   created_by: string;
   created_by_name: string;
@@ -3554,7 +3556,7 @@ export const api = {
     request<PresentacionPlantilla>('PUT', `/presentacion-plantillas/${id}`, body),
   deletePresentacionPlantilla: (id: string) => request<{ ok: boolean }>('DELETE', `/presentacion-plantillas/${id}`),
   getPresentacion: (pid: string, presId: string) => request<Presentacion>('GET', `/projects/${pid}/presentaciones/${presId}`),
-  updatePresentacion: (pid: string, presId: string, body: Partial<{ fecha: string; titulo: string; periodo_financiero: PeriodoFinanciero }>) =>
+  updatePresentacion: (pid: string, presId: string, body: Partial<{ fecha: string; titulo: string; periodo_financiero: PeriodoFinanciero; auto_fotos: boolean }>) =>
     request<Presentacion>('PATCH', `/projects/${pid}/presentaciones/${presId}`, body),
   deletePresentacion: (pid: string, presId: string) =>
     request<{ ok: boolean }>('DELETE', `/projects/${pid}/presentaciones/${presId}`),

@@ -7,7 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, TextInput, Alert, Modal, Image,
-  KeyboardAvoidingView, Platform,
+  KeyboardAvoidingView, Platform, Switch,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -64,6 +64,7 @@ export default function PresentacionScreen({ projectId }: { projectId: string })
   const [newOpen, setNewOpen] = useState(false);
   const [fechaDraft, setFechaDraft] = useState(todayIso());
   const [tituloDraft, setTituloDraft] = useState('INFORME DE ACTIVIDADES');
+  const [guardandoAutoFotos, setGuardandoAutoFotos] = useState(false);
   const [periodoDraft, setPeriodoDraft] = useState<PeriodoFinanciero>(PERIODO_FINANCIERO_DEFECTO);
   const [guardandoPeriodo, setGuardandoPeriodo] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -171,6 +172,21 @@ export default function PresentacionScreen({ projectId }: { projectId: string })
       Alert.alert(t('presentacion.noSePudoCrear'), e?.message || 'Inténtalo nuevamente.');
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function onCambiarAutoFotos(valor: boolean) {
+    if (!detail || guardandoAutoFotos) return;
+    const anterior = detail;
+    setDetail({ ...detail, auto_fotos: valor });
+    try {
+      setGuardandoAutoFotos(true);
+      await api.updatePresentacion(projectId, detail.id, { auto_fotos: valor });
+    } catch (e: any) {
+      setDetail(anterior);
+      showToast(e?.message || 'No se pudo cambiar el interruptor de fotos.');
+    } finally {
+      setGuardandoAutoFotos(false);
     }
   }
 
@@ -532,6 +548,17 @@ export default function PresentacionScreen({ projectId }: { projectId: string })
                 />
               </View>
             ) : null}
+            <View style={[styles.card, { padding: spacing.md, marginBottom: spacing.md, flexDirection: 'row', alignItems: 'center', gap: 12 }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.seccionTitulo}>Incluir fotos automáticamente</Text>
+                <Text style={styles.seccionSub}>Al exportar, cada estación se completa con las fotos de la semana (hasta 8). Las que elegiste tú van primero.</Text>
+              </View>
+              <Switch
+                value={!!detail.auto_fotos}
+                onValueChange={onCambiarAutoFotos}
+                disabled={!canEditEstructura || guardandoAutoFotos}
+              />
+            </View>
             {canEditEstructura ? (
               <View style={[styles.card, { padding: spacing.md, marginBottom: spacing.md }]}>
                 <Text style={styles.seccionTitulo}>Copiar de la semana anterior</Text>
