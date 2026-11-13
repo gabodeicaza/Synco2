@@ -54,6 +54,7 @@ from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query, UploadFil
 from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo.errors import DuplicateKeyError, BulkWriteError
 from pymongo import InsertOne, UpdateOne, ReturnDocument
@@ -17279,7 +17280,15 @@ async def list_reports(pid: str, user: dict = Depends(current_user)):
     await ensure_project_access(user, pid)
     q: dict = {"project_id": pid}
     # Sub-coordinador / Especialista sin scope: acceso GLOBAL al listado (sin filtro).
-    items = await db.reports.find(q).sort("created_at", -1).to_list(length=2000)
+    # Sin `images`: cada reporte con fotos pesa ~2 MB y este listado devolvía hasta 2000.
+    # Las fotos se piden aparte (GET /reports/{rid}); aquí solo su cantidad.
+    items = await db.reports.aggregate([
+        {"$match": q},
+        {"$sort": {"created_at": -1}},
+        {"$limit": 2000},
+        {"$addFields": {"images_count": {"$size": {"$ifNull": ["$images", []]}}}},
+        {"$project": {"images": 0}},
+    ]).to_list(length=2000)
     for it in items:
         it.pop("_id", None)
         it["severidad"] = _normalize_severidad_list(it.get("severidad"))
@@ -27779,7 +27788,7 @@ async def _gather_export_data(
 
     # `q_workforce` (ver `_export_reports_query`) no filtra por severidad: el
     # personal/maquinaria capturado cuenta sin importar la severidad del reporte.
-    reports_workforce = await db.reports.find(q_workforce).to_list(length=20000)
+    reports_workforce = await db.reports.find(q_workforce, {"images": 0}).to_list(length=20000)
     _quitar_emoji_reportes(reports_workforce)
     reports_by_node_workforce: dict = {}
     for r in reports_workforce:
@@ -34747,7 +34756,7 @@ async def project_ai_summary(
     # Aplica el mismo scope RBAC que el feed.
     # Sub-coordinador / Especialista sin scope: acceso GLOBAL (sin restricción).
 
-    raw = await db.reports.find(q).sort("created_at", -1).to_list(length=500)
+    raw = await db.reports.find(q, {"images": 0}).sort("created_at", -1).to_list(length=500)
 
     # Noticias vigentes del proyecto (TTL de 24h — ver `list_announcements`),
     # así que "vigente" y "de las últimas 24h" son lo mismo aquí.
@@ -45542,6 +45551,8 @@ async def cap_import_plantillas(pid: str, tipo: Optional[Literal["personal", "ce
 # === MOUNT ==================================================================
 app.include_router(api)
 
+# Comprime respuestas >1 KB (JSON/texto). CORS se agrega después para quedar como capa externa.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["https://apm-app.mx","https://apm-app.com","https://www.apm-app.mx","https://www.apm-app.com"],
