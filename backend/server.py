@@ -23715,6 +23715,8 @@ async def export_reports_pdf(
     # clima y filas de Fuerza de Trabajo/Maquinaria SIN agrupar (cada
     # captura individual es su propia fila — ver `_workforce_raw_rows_by_subtramo`).
     resource_raw_rows_by_subtramo = _workforce_raw_rows_by_subtramo(workforce_reports_by_node, nodes_by_id)
+    # Consolidado por frente para la hoja "RECURSOS GENERALES DE LA OBRA" (igual que el PPTX).
+    resource_consolidated_by_subtramo = _workforce_consolidated_by_subtramo(workforce_reports_by_node, nodes_by_id)
     # Turno nocturno (horario único por proyecto): la hoja de resumen de la
     # estación se parte en turno diurno + turno nocturno de la MISMA estación.
     # Sin turno configurado, `_wf_noche` queda vacío y nada cambia.
@@ -26622,6 +26624,114 @@ async def export_reports_pdf(
                     c.showPage()
                     page_num += 1
 
+        def _emit_resumen_frentes() -> None:
+            """Hoja(s) "RECURSOS GENERALES DE LA OBRA" (igual que el PPTX): a la izquierda FRENTE /
+            CANTIDAD (personas) y a la derecha ESTACIÓN / MAQUINARIA Y EQUIPO / CANTIDAD, una fila
+            por Estación e Intertramo en el orden del árbol (incluidos los frentes sin actividad) y
+            el TOTAL general en la última hoja."""
+            nonlocal page_num
+            frentes_nodes = sorted((n for n in nodes_by_id.values() if n.get("depth") == 1),
+                                   key=lambda n: _nodo_key(n))
+            if not frentes_nodes:
+                return
+            filas = []
+            n_est = 0
+            for n in frentes_nodes:
+                if _nodo_es_intertramo(n):
+                    etiqueta = re.sub(r"(?i)^\s*inter\s*-?\s*tramo\s*", "", n.get("name") or "").strip() or (n.get("name") or "—")
+                    etiqueta = etiqueta.upper()
+                else:
+                    n_est += 1
+                    etiqueta = str(n_est)
+                cons = resource_consolidated_by_subtramo.get(n["id"]) or {}
+                personas = sum(r["qty"] for r in (cons.get("personal") or []))
+                equipos_rows = cons.get("maquinaria") or []
+                equipos_qty = sum(r["qty"] for r in equipos_rows)
+                nombres: list = []
+                for r in equipos_rows:
+                    main, _ = _format_workforce_desc(r["desc"])
+                    main = (main or r["desc"] or "").strip()
+                    if main and main not in nombres:
+                        nombres.append(main)
+                texto = ", ".join(nombres) if nombres else "Sin equipo"
+                if len(texto) > 120:
+                    texto = texto[:117].rstrip(", ") + "…"
+                filas.append({"etiqueta": etiqueta, "personas": personas, "equipos": texto, "equipos_qty": equipos_qty})
+            if not any(f["personas"] or f["equipos_qty"] for f in filas):
+                return  # sin actividad en ningún frente: no se imprime una hoja en blanco
+            _indice_mark("resumen_frentes", "Recursos generales de la obra")
+
+            MARGIN_X = 1.5 * cm
+            content_w = PW - 2 * MARGIN_X
+            gutter = 0.8 * cm
+            left_w = (content_w - gutter) * 0.36
+            right_w = content_w - gutter - left_w
+            HEADER_H, ROW_H, TOTAL_H, SUB_H = 28, 26, 28, 34
+            _raw_brand_hex = _sanitize_color_hex(project_color) or "#003366"
+            RF_TITLE = HexColor(_readable_dark_hex(project_color))
+            RF_BRAND = HexColor(_raw_brand_hex)
+            RF_HEADER_TEXT = WHITE if _hex_luminance(_raw_brand_hex) <= 0.6 else HexColor("#1A1A1A")
+            LINE_GRAY = HexColor("#D0D0D0")
+            CONTENT_GRAY = HexColor("#333333")
+            TOTAL_TINT = HexColor("#EEF1F5")
+            st_h = ParagraphStyle("RFHead", fontName="Roboto-Bold", fontSize=10.5, leading=12,
+                                  textColor=RF_HEADER_TEXT, alignment=TA_CENTER)
+            st_c = ParagraphStyle("RFCell", fontName="Roboto", fontSize=10.5, leading=12,
+                                  textColor=CONTENT_GRAY, alignment=TA_CENTER)
+            st_l = ParagraphStyle("RFLeft", fontName="Roboto", fontSize=8, leading=9.5, textColor=CONTENT_GRAY)
+            st_t = ParagraphStyle("RFTot", fontName="Roboto-Bold", fontSize=10.5, leading=12,
+                                  textColor=CONTENT_GRAY, alignment=TA_CENTER)
+            top_y = PH - TOP_MARGIN_PDF
+            avail_h = top_y - BOTTOM_MARGIN_PDF - SUB_H - HEADER_H - TOTAL_H
+            rows_per_page = max(1, int(avail_h // ROW_H))
+            total_personas = sum(f["personas"] for f in filas)
+            total_equipos = sum(f["equipos_qty"] for f in filas)
+            paginas = [filas[i:i + rows_per_page] for i in range(0, len(filas), rows_per_page)]
+            lx, rx = MARGIN_X, MARGIN_X + left_w + gutter
+
+            def _tabla(x, y_top, w, col_w, data, heights, es_total):
+                tbl = Table(data, colWidths=[w * f for f in col_w], rowHeights=heights)
+                sty = [
+                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                    ("BACKGROUND", (0, 0), (-1, 0), RF_BRAND),
+                    ("GRID", (0, 0), (-1, -1), 0.75, LINE_GRAY),
+                    ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ]
+                if es_total:
+                    sty.append(("BACKGROUND", (0, len(data) - 1), (-1, len(data) - 1), TOTAL_TINT))
+                tbl.setStyle(TableStyle(sty))
+                _, th = tbl.wrapOn(c, w, 10000)
+                tbl.drawOn(c, x, y_top - th)
+
+            for pi, pagina in enumerate(paginas):
+                is_last = pi == len(paginas) - 1
+                _banda_pdf["t"] = "RECURSOS GENERALES DE LA OBRA" + ("" if pi == 0 else " (continúa)")
+                y = top_y
+                ir = 0.45 * cm
+                for ix, titulo_tbl, kind in ((lx, "FUERZA DE TRABAJO", "person"), (rx, "MAQUINARIA Y EQUIPO", "gear")):
+                    _pdf_icono_kind(c, kind, ix + ir, y - ir - 2, ir)
+                    c.setFillColor(RF_TITLE)
+                    c.setFont("Roboto-Bold", 13)
+                    c.drawString(ix + 2 * ir + 0.25 * cm, y - ir - 2 - 4.5, titulo_tbl)
+                y -= SUB_H
+                data_l = [[Paragraph("FRENTE", st_h), Paragraph("CANTIDAD", st_h)]]
+                data_r = [[Paragraph("ESTACIÓN", st_h), Paragraph("MAQUINARIA Y EQUIPO", st_h), Paragraph("CANTIDAD", st_h)]]
+                for f in pagina:
+                    data_l.append([Paragraph(_xml_escape(f["etiqueta"]), st_c),
+                                   Paragraph(f"{f['personas']} Persona" + ("" if f["personas"] == 1 else "s"), st_c)])
+                    data_r.append([Paragraph(_xml_escape(f["etiqueta"]), st_c),
+                                   Paragraph(_xml_escape(f["equipos"]), st_l), Paragraph(str(f["equipos_qty"]), st_c)])
+                heights = [HEADER_H] + [ROW_H] * len(pagina)
+                if is_last:
+                    data_l.append([Paragraph("TOTAL", st_t), Paragraph(str(total_personas), st_t)])
+                    data_r.append([Paragraph("TOTAL", st_t), "", Paragraph(str(total_equipos), st_t)])
+                    heights.append(TOTAL_H)
+                _tabla(lx, y, left_w, (0.45, 0.55), data_l, heights, is_last)
+                _tabla(rx, y, right_w, (0.14, 0.70, 0.16), data_r, heights, is_last)
+                c.showPage()
+                page_num += 1
+
         def _emit_actividades_area(area_name: str, node_path: str, items: List[str]) -> None:
             """Página(s) "RESUMEN DE ACTIVIDADES" insertadas justo después de
             la portadilla de Área — actividades CURADAS del hub Actividades
@@ -26904,9 +27014,11 @@ async def export_reports_pdf(
                 _indice_mark(f"lidar:{subtramo_id}", f"Vuelo LiDAR · {nombre}")
                 _draw_modulos_closing_pages({"fotos_lidar_estacion": _lidar_modulo_estacion(nombre, items)})
 
-        def _emit_subtramo_summary_core(subtramo_id: Optional[str]) -> None:
+        resumen_subtramos_emitidos: set = set()
+
+        def _emit_subtramo_summary_core(subtramo_id: Optional[str], forzar: bool = False) -> None:
             nonlocal page_num
-            if not subtramo_id:
+            if not subtramo_id or subtramo_id in resumen_subtramos_emitidos:
                 return
             subtramo_node = nodes_by_id.get(subtramo_id) or {}
             es_intertramo = _nodo_es_intertramo(subtramo_node)
@@ -26950,10 +27062,20 @@ async def export_reports_pdf(
                 or postes
             )
             _noche = None if es_intertramo else resource_raw_rows_noche_by_subtramo.get(subtramo_id)
-            if not totals and not has_persistent_content and not _noche:
+            _con_turno = (not es_intertramo) and turno_nocturno_ventana(proj) is not None
+            _hay_dia = bool(forzar or totals or has_persistent_content)
+            if _con_turno and (_hay_dia or _noche):
+                # Con turno nocturno configurado, el matutino y el nocturno de la estación
+                # salen SIEMPRE juntos y en ese orden (el que no tenga registros dice "Sin actividades").
+                _hay_dia = True
+                _noche = _noche or {"personal": [], "maquinaria": []}
+            if not _hay_dia and not _noche:
                 return
+            resumen_subtramos_emitidos.add(subtramo_id)
+            if not _acts_sub and (forzar or _con_turno):
+                _acts_sub = ["Sin actividades"]
             _banda_pdf["t"] = "INFORMACIÓN PARTICULAR"
-            if totals or has_persistent_content:
+            if _hay_dia:
                 _indice_mark(f"sub:{subtramo_id}", f"Información particular · {subtramo_node.get('name') or 'Subtramo'}")
                 personal_rows = (totals or {}).get("personal") or []
                 maquinaria_rows = (totals or {}).get("maquinaria") or []
@@ -27000,7 +27122,7 @@ async def export_reports_pdf(
                              f"Información particular · {subtramo_node.get('name') or 'Subtramo'} · {TURNO_NOCTURNO_ETIQUETA.title()}")
                 _resto = draw_subtramo_summary_page(
                     subtramo_node, _noche.get("personal") or [], _noche.get("maquinaria") or [],
-                    actividades_noche_by_subtramo.get(subtramo_id) or [],
+                    actividades_noche_by_subtramo.get(subtramo_id) or (["Sin actividades"] if _con_turno else []),
                     acceso_node.get("situacion_social") if acceso_node else None,
                     acceso_node.get("acceso_predio") if acceso_node else None,
                     weather_by_subtramo.get(subtramo_id),
@@ -27025,6 +27147,27 @@ async def export_reports_pdf(
                 c.showPage()
                 page_num += 1
 
+        # Frentes (Estación/Intertramo) SIN ningún reporte en el período: se imprimen igual,
+        # con "Sin actividad", en su lugar del orden del árbol (igual que el PPTX).
+        _raices_orden = sorted((n for n in nodes_by_id.values() if n.get("depth") == 0),
+                               key=lambda n: _nodo_key(n))
+        _rank_raiz = {r["id"]: i for i, r in enumerate(_raices_orden)}
+        frentes_orden = [f["id"] for f in sorted(
+            (n for n in nodes_by_id.values() if n.get("depth") == 1),
+            key=lambda n: (_rank_raiz.get(n.get("parent_id"), 10 ** 6), *_nodo_key(n)),
+        )]
+        frentes_con_reportes = {
+            _subtramo_id_for(n["id"], nodes_by_id) for n in leaf_nodes if workforce_reports_by_node.get(n["id"])
+        }
+
+        def _emit_frentes_sin_actividad(antes_de: Optional[str]) -> None:
+            for sid in frentes_orden:
+                if antes_de is not None and sid == antes_de:
+                    break
+                if sid not in frentes_con_reportes and sid not in resumen_subtramos_emitidos:
+                    _emit_subtramo_summary_core(sid, forzar=True)
+                    _emit_lidar_estacion(sid)
+
         _area_fotos = [""]  # Área del reporte en curso (se imprime junto a la estación en las fotos)
         for n in leaf_nodes:
             n_subtramo_id = _subtramo_id_for(n["id"], nodes_by_id)
@@ -27035,6 +27178,7 @@ async def export_reports_pdf(
             if current_subtramo_id is not None and n_subtramo_id != current_subtramo_id:
                 _emit_lidar_estacion(current_subtramo_id)  # cierra el frente anterior
             if n_subtramo_id != current_subtramo_id:
+                _emit_frentes_sin_actividad(n_subtramo_id)
                 # El resumen abre el bloque del frente: resumen → todo lo
                 # ocurrido → Vuelo LiDAR.
                 _emit_subtramo_summary_core(n_subtramo_id)
@@ -27262,6 +27406,8 @@ async def export_reports_pdf(
         # pasar a un Subtramo NUEVO, así que el último subtramo procesado
         # nunca dispara el emit dentro del loop — hay que cerrarlo aquí.
         _emit_lidar_estacion(current_subtramo_id)
+        if frentes_con_reportes:
+            _emit_frentes_sin_actividad(None)
 
         # === ÁREAS SIN REPORTES: Actividades Generales curadas (hub) cuyo
         # bucket de Área nunca se imprimió arriba porque ningún reporte de
@@ -27308,6 +27454,7 @@ async def export_reports_pdf(
         # Página(s) de cierre: RECUENTO GENERAL del período completo,
         # desglosado por Tramo y por puesto/descripción.
         _emit_recuento_general()
+        _emit_resumen_frentes()
 
         # Sistema Multi-Proyecto Modular: Forestal y Arbolado / Seguridad e
         # Higiene, al final de todo — solo si están encendidos.
@@ -33338,12 +33485,18 @@ async def export_reports_pptx(
                 or postes
             )
             _hay_dia = bool(forzar or personal_rows or maquinaria_rows or has_persistent_content)
+            _con_turno = (not es_intertramo) and turno_nocturno_ventana(proj) is not None
+            if _con_turno and (_hay_dia or _noche):
+                # Con turno nocturno configurado, el matutino y el nocturno de la estación
+                # salen SIEMPRE juntos y en ese orden (el que no tenga registros dice "Sin actividades").
+                _hay_dia = True
+                _noche = _noche or {"personal": [], "maquinaria": []}
             if not _hay_dia and not _noche:
                 return
             resumen_subtramos_emitidos.add(subtramo_id)
             _banda_actual[0] = "INFORMACIÓN PARTICULAR"
             if _hay_dia:
-                _acts_sub = _acts_base or (["Sin actividades"] if forzar else [])
+                _acts_sub = _acts_base or (["Sin actividades"] if (forzar or _con_turno) else [])
                 _indice_mark(f"sub:{subtramo_id}", f"Información particular · {subtramo_node.get('name') or 'Subtramo'}")
                 if es_intertramo:
                     draw_intertramo_summary_slide(
@@ -33382,7 +33535,7 @@ async def export_reports_pptx(
                              f"Información particular · {subtramo_node.get('name') or 'Subtramo'} · {TURNO_NOCTURNO_ETIQUETA.title()}")
                 _resto = draw_subtramo_summary_slide(
                     subtramo_node, _noche.get("personal") or [], _noche.get("maquinaria") or [],
-                    actividades_noche_by_subtramo.get(subtramo_id) or [],
+                    actividades_noche_by_subtramo.get(subtramo_id) or (["Sin actividades"] if _con_turno else []),
                     acceso_node.get("situacion_social") if acceso_node else None,
                     acceso_node.get("acceso_predio") if acceso_node else None,
                     weather_by_subtramo.get(subtramo_id),

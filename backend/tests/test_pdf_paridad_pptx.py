@@ -1,0 +1,96 @@
+"""El PDF imprime lo mismo que el PPTX: frentes sin actividad en su lugar del árbol, la hoja
+"RECURSOS GENERALES DE LA OBRA", y — con turno nocturno configurado — el turno nocturno
+SIEMPRE justo después del matutino de cada estación (PDF y PPTX)."""
+import asyncio
+import io
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
+os.environ.setdefault("DB_NAME", "synco_test_pdf_paridad")
+os.environ.setdefault("JWT_SECRET", "dummy_test_secret")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import pytest  # noqa: E402
+
+import server  # noqa: E402
+
+pytest.importorskip("mongomock_motor")
+pymupdf = pytest.importorskip("pymupdf")
+
+USER = {"id": "u1", "role": server.ROLE_COORD, "name": "Coord", "email": "c@x.mx"}
+NODOS = [
+    ("r1", "TRAMO I", None, 0, False, None),
+    ("e1", "ESTACIÓN 1. UNIVERSIDAD", "r1", 1, True, None),
+    ("e2", "ESTACIÓN 2. CANTERA", "r1", 1, True, None),
+    ("e3", "ESTACIÓN 3. PERISUR", "r1", 1, True, None),
+]
+
+
+async def _sembrar(db, turno: bool):
+    proj = {"id": "p1", "name": "Proyecto Demo", "color_institucional": "#003366",
+            "modulos": {"reportes_diarios": {}, "reportes_semanales": {}, "reportes_mensuales": {}}}
+    if turno:
+        proj.update({"turno_nocturno_inicio": "20:00", "turno_nocturno_fin": "06:00"})
+    await db.projects.insert_one(proj)
+    for i, (nid, name, parent, depth, leaf, tipo) in enumerate(NODOS):
+        await db.location_nodes.insert_one({
+            "id": nid, "project_id": "p1", "name": name, "parent_id": parent, "depth": depth, "order": i,
+            "is_leaf": leaf, "measurement_type": "cadenamiento"})
+    await db.areas.insert_one({"id": "a1", "project_id": "p1", "name": "OBRA CIVIL"})
+    await db.reports.insert_one({
+        "id": "r0", "project_id": "p1", "node_id": "e1", "area_id": "a1", "created_at": datetime.now(timezone.utc),
+        "severidad": "importante", "actividades": "Armado de columna", "images": [], "personnel": ["3 Ayudante"],
+        "equipment": [], "captured_by": "u1", "captured_by_name": "Ing",
+        "node_path_names": ["TRAMO I", "ESTACIÓN 1. UNIVERSIDAD"], "title": "Armado",
+        "measurement_value": {"cadenamiento": "1+000"},
+    })
+
+
+def _exportar(tipo: str, turno: bool):
+    from mongomock_motor import AsyncMongoMockClient
+    db = AsyncMongoMockClient()["t"]
+    old = server.db
+    server.db = db
+    try:
+        async def go():
+            await _sembrar(db, turno)
+            fn = server.export_reports_pdf if tipo == "pdf" else server.export_reports_pptx
+            extra = {"estructura_solo": False} if tipo == "pdf" else {}
+            resp = await fn(pid="p1", period="week", period_type="semanal", area_id=None, scope=None, user=USER,
+                            recuento_nivel=None, recuento_node_ids=None, recuento_sin_datos=None, **extra)
+            return b"".join([c async for c in resp.body_iterator])
+        data = asyncio.run(go())
+    finally:
+        server.db = old
+    if tipo == "pdf":
+        return [p.get_text() for p in pymupdf.open(stream=data, filetype="pdf")]
+    from pptx import Presentation
+    return ["\n".join(sh.text_frame.text for sh in s.shapes if sh.has_text_frame)
+            for s in Presentation(io.BytesIO(data)).slides]
+
+
+def _idx(paginas, *fragmentos):
+    return [i for i, t in enumerate(paginas) if all(f in t for f in fragmentos)]
+
+
+def test_pdf_imprime_frentes_sin_actividad_y_recursos_generales():
+    pdf = _exportar("pdf", turno=False)
+    (i1,) = _idx(pdf, "ESTACIÓN 1.", "UNIVERSIDAD", "ACCESO AL PREDIO")
+    (i2,) = _idx(pdf, "ESTACIÓN 2.", "CANTERA", "ACCESO AL PREDIO", "Sin actividades")
+    (i3,) = _idx(pdf, "ESTACIÓN 3.", "PERISUR", "ACCESO AL PREDIO", "Sin actividades")
+    assert i1 < i2 < i3
+    assert _idx(pdf, "FRENTE", "3 Personas", "Sin equipo", "ESTACIÓN", "TOTAL")
+
+
+@pytest.mark.parametrize("tipo", ["pdf", "pptx"])
+def test_turno_nocturno_siempre_despues_del_matutino_de_cada_estacion(tipo):
+    paginas = _exportar(tipo, turno=True)
+    for est in ("ESTACIÓN 1.", "ESTACIÓN 2.", "ESTACIÓN 3."):
+        noche = _idx(paginas, est, "ACCESO AL PREDIO", "TURNO NOCTURNO")
+        dia = [i for i in _idx(paginas, est, "ACCESO AL PREDIO") if i not in noche]
+        assert len(noche) == 1 and len(dia) == 1, (tipo, est, dia, noche)
+        assert dia[0] + 1 == noche[0], (tipo, est, dia, noche)
