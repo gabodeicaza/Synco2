@@ -24748,12 +24748,26 @@ async def export_reports_pdf(
         # PlanoMarkerOverlay.tsx (stroke blanco sobre cualquier fondo).
         _cover_title_hex = _sanitize_color_hex(proj.get("color_tema")) or "#003366"
 
-        def _draw_cover_outlined_text(x: float, y: float, text: str, font_size: float, ow: float = 0.9) -> None:
+        def _draw_cover_outlined_text(x: float, y: float, text: str, font_size: float) -> None:
+            # Contorno blanco con el modo de trazo real del PDF (antes: el texto 9 veces con
+            # offsets fijos de 0.9 pt, que en letras chicas empastaba y volvía el texto borroso,
+            # y duplicaba el texto en el PDF). El grosor es proporcional al tamaño y el trazo se
+            # dibuja ANTES del relleno. Si el color ya contrasta con la plantilla (claro), sin contorno.
+            _fill = HexColor(_cover_title_hex)
+            _clara = (0.299 * _fill.red + 0.587 * _fill.green + 0.114 * _fill.blue) > 0.8
             c.setFont("Roboto-Bold", font_size)
-            c.setFillColor(WHITE)
-            for dx, dy in ((-ow, 0), (ow, 0), (0, -ow), (0, ow), (-ow, -ow), (ow, ow), (-ow, ow), (ow, -ow)):
-                c.drawString(x + dx, y + dy, text)
-            c.setFillColor(HexColor(_cover_title_hex))
+            if not _clara:
+                _t = c.beginText(x, y)
+                _t.setFont("Roboto-Bold", font_size)
+                _t.setTextRenderMode(1)
+                _t.setStrokeColor(WHITE)
+                _t.textOut(text)
+                c.saveState()
+                c.setLineWidth(max(0.4, font_size * 0.04))
+                c.setLineJoin(1)
+                c.drawText(_t)
+                c.restoreState()
+            c.setFillColor(_fill)
             c.drawString(x, y, text)
 
         # Título "REPORTE" (grande, color_tema con contorno, izquierda).
