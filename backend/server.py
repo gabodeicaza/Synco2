@@ -11455,6 +11455,33 @@ async def list_reportes_semana_presentacion(pid: str, pres_id: str, user: dict =
     return out
 
 
+def _actividades_desde_reportes(reps: list, node_id: str, max_lineas: int = 8) -> list:
+    """Líneas de "Actividades" de una lámina de estación, tomadas del texto `actividades` de los
+    reportes de la semana (ya ordenados del más reciente al más antiguo). Si el reporte es de un
+    nodo hijo (un poste), la línea lleva su nombre al frente. Sin duplicados."""
+    vistos, out = set(), []
+    for r in reps:
+        txt = (r.get("actividades") or "").strip()
+        if not txt:
+            continue
+        path = r.get("node_path_names") or []
+        prefijo = path[-1] if (r.get("node_id") != node_id and path) else ""
+        for ln in txt.splitlines():
+            ln = ln.strip(" 	•·-–*")
+            if not ln:
+                continue
+            if len(ln) > 160:
+                ln = ln[:157].rstrip() + "…"
+            linea = f"{prefijo}: {ln}" if prefijo else ln
+            if linea.lower() in vistos:
+                continue
+            vistos.add(linea.lower())
+            out.append(linea)
+            if len(out) >= max_lineas:
+                return out
+    return out
+
+
 async def _filtro_reportes_de_nodo(pid: str, node_id: str, cache: Optional[dict] = None) -> list:
     """Condición `$or` para los reportes de un nodo y de TODO lo que cuelga de él (p. ej. los
     postes de un intertramo). Baja por `parent_id` en vivo, como el hub de imágenes, y no solo por
@@ -11966,7 +11993,18 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
             _d0 = datetime.combine(_fin - timedelta(days=6), datetime.min.time(), tzinfo=timezone.utc)
             _d1 = datetime.combine(_fin + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
             _cache_nodos: dict = {}
+            _info_ids = {id(b_) for s_ in secciones if s_.get("tipo") == "informacion_particular"
+                         for b_ in (s_.get("bloques") or [])}
             for b_ in _con_auto:
+                # Actividades: si el bloque de estación no tiene texto, se arman con las de los reportes
+                # de la semana (aunque esos reportes no traigan fotos).
+                if id(b_) in _info_ids and b_.get("node_id") and not [a for a in (b_.get("actividades") or []) if a.strip()]:
+                    _reps_act = await db.reports.find(
+                        {"project_id": pid, "created_at": {"$gte": _d0, "$lt": _d1}, "actividades": {"$nin": [None, ""]},
+                         "$or": await _filtro_reportes_de_nodo(pid, b_["node_id"], _cache_nodos)},
+                        {"_id": 0, "actividades": 1, "node_id": 1, "node_path_names": 1},
+                    ).sort("created_at", -1).to_list(length=60)
+                    b_["actividades"] = _actividades_desde_reportes(_reps_act, b_["node_id"])
                 q_: dict = {"project_id": pid, "created_at": {"$gte": _d0, "$lt": _d1}, "images.0": {"$exists": True}}
                 if b_.get("node_id"):
                     q_["$or"] = await _filtro_reportes_de_nodo(pid, b_["node_id"], _cache_nodos)
@@ -12754,7 +12792,7 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
             if f.get("ajustar"):
                 _add_picture_fit(slide, f.get("photo"), cx, cy, cell_w, cell_h)
             else:
-                add_picture_b64(slide, f.get("photo"), cx, cy, cell_w, cell_h)
+                _add_picture_cover(slide, f.get("photo"), cx, cy, cell_w, cell_h)  # llena la celda recortando, sin deformar
             if f.get("destacado"):
                 _rect(slide, cx, cy, cell_w, _Cm(0.5), fill_rgb=(0xFE, 0xF3, 0xC7))
                 add_text(slide, cx + _Cm(0.05), cy, cell_w - _Cm(0.1), _Cm(0.45),
@@ -12775,6 +12813,22 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
             cell_h = int((h - gap * (rows - 1)) / rows)
             for i, f in enumerate(fotos):
                 _foto_cell(slide, f, int(x + (i % cols) * (cell_w + gap)), int(y + (i // cols) * (cell_h + gap)), cell_w, cell_h)
+
+        def _mejor_cols(n, w, h, objetivo=1.4):
+            """Columnas para n fotos en un área w×h con celdas de proporción cercana a la de una
+            foto (≈1.4), para que el recorte sea mínimo."""
+            gap = _Cm(0.2)
+            mejor, mejor_d = 1, None
+            for c in range(1, max(1, n) + 1):
+                filas = math.ceil(n / c)
+                cw = (w - gap * (c - 1)) / c
+                ch = (h - gap * (filas - 1)) / filas
+                if cw <= 0 or ch <= 0:
+                    continue
+                d = abs(math.log((cw / ch) / objetivo))
+                if mejor_d is None or d < mejor_d:
+                    mejor, mejor_d = c, d
+            return mejor
 
         def _foto_hero_grid(slide, fotos, x, y, w, h):
             """Foto principal grande arriba (vuelo de dron en el informe de
@@ -12913,11 +12967,11 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
                 _foto_cell(slide, fotos[0], hero_x, int(SH * 0.143), hero_w, hero_h)
                 rest = fotos[1:]
                 if rest:
-                    cols = min(len(rest), 4 if len(rest) in (4, 7) else 3)
                     gx = int(SW * 0.033)
                     gw = int(SW * 0.934)
                     gy = int(SH * 0.617)
-                    _foto_grid(slide, rest, gx, gy, gw, int(SH * 0.975 - gy), cols=cols)
+                    gh = int(SH * 0.975 - gy)
+                    _foto_grid(slide, rest, gx, gy, gw, gh, cols=_mejor_cols(len(rest), gw, gh))
 
         def _plano_resumen_filas(plano):
             """Filas [elemento, total, colado, en proceso, faltantes, % colado, % por colar]

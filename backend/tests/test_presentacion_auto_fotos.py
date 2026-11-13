@@ -26,6 +26,11 @@ def _n_pics(data: bytes) -> int:
     return sum(1 for sl in prs.slides for sh in sl.shapes if sh.shape_type == 13)
 
 
+def _textos(data: bytes) -> list:
+    prs = Presentation(io.BytesIO(data))
+    return [sh.text_frame.text for sl in prs.slides for sh in sl.shapes if sh.has_text_frame]
+
+
 async def _exportar(pid, pres_id, user) -> bytes:
     resp = await server.export_presentacion_pptx(pid, pres_id, user)
     return b"".join([c async for c in resp.body_iterator])
@@ -48,7 +53,8 @@ async def _scenario():
                                                "depth": 1, "order": 0, "is_leaf": True})
     await server.db.reports.insert_one({
         "project_id": pid, "id": str(uuid.uuid4()), "node_id": poste, "node_path_ids": [poste],
-        "node_path_names": ["Poste 1"], "title": "Poste", "images": [PNG_B64] * 2, "created_at": now})
+        "node_path_names": ["Poste 1"], "title": "Poste", "images": [PNG_B64] * 2, "created_at": now,
+        "actividades": "Armado de acero"})
     try:
         pres = await server.create_presentacion(
             pid, server.PresentacionIn(project_id=pid, fecha=now.date().isoformat()), user)
@@ -64,7 +70,9 @@ async def _scenario():
 
         out = await server.update_presentacion(pid, pres["id"], server.PresentacionPatch(auto_fotos=True), user)
         assert out["auto_fotos"] is True
-        assert _n_pics(await _exportar(pid, pres["id"], user)) == 5          # encendido: 3 del intertramo + 2 de su poste
+        data = await _exportar(pid, pres["id"], user)
+        assert _n_pics(data) == 5                                            # encendido: 3 del intertramo + 2 de su poste
+        assert any("Poste 1: Armado de acero" in t for t in _textos(data))   # actividades tomadas de los reportes
 
         await server.update_presentacion(pid, pres["id"], server.PresentacionPatch(auto_fotos=False), user)
         assert _n_pics(await _exportar(pid, pres["id"], user)) == 0
