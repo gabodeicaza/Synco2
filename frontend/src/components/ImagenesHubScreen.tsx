@@ -66,6 +66,7 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
   const [cargandoMas, setCargandoMas] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [descargando, setDescargando] = useState(false);
+  const [descargandoWord, setDescargandoWord] = useState(false);
 
   const [sel, setSel] = useState<ImagenHub | null>(null);
   const [selImg, setSelImg] = useState<string | null>(null);
@@ -160,6 +161,22 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
       Alert.alert('No se pudo descargar', e?.message || 'Intenta de nuevo');
     } finally {
       setDescargando(false);
+    }
+  }
+
+  async function descargarWord() {
+    if (!sel || descargandoWord) return;
+    setDescargandoWord(true);
+    try {
+      const { blob, filename } = await api.downloadReportPhotoDocx(sel.report_id, sel.index);
+      await downloadBlob(
+        blob, filename,
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      );
+    } catch (e: any) {
+      Alert.alert('No se pudo generar el Word', e?.message || 'Inténtalo nuevamente.');
+    } finally {
+      setDescargandoWord(false);
     }
   }
 
@@ -341,6 +358,15 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
               ) : null}
               {sel ? <Info it={sel} /> : null}
             </ScrollView>
+            <Pressable
+              accessibilityRole="button" onPress={descargarWord} disabled={descargandoWord}
+              style={[styles.cerrar, { backgroundColor: acento, marginBottom: 8, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 }]}
+            >
+              {descargandoWord
+                ? <ActivityIndicator color={textoHeader} />
+                : <Ionicons name="download-outline" size={18} color={textoHeader} />}
+              <Text style={{ color: textoHeader, fontWeight: '800' }}>Descargar Word</Text>
+            </Pressable>
             <Pressable accessibilityRole="button" onPress={() => setSel(null)} style={[styles.cerrar, { backgroundColor: acento }]}>
               <Text style={{ color: textoHeader, fontWeight: '800' }}>Cerrar</Text>
             </Pressable>
