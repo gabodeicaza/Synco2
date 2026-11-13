@@ -11455,6 +11455,28 @@ async def list_reportes_semana_presentacion(pid: str, pres_id: str, user: dict =
     return out
 
 
+async def _filtro_reportes_de_nodo(pid: str, node_id: str, cache: Optional[dict] = None) -> list:
+    """Condición `$or` para los reportes de un nodo y de TODO lo que cuelga de él (p. ej. los
+    postes de un intertramo). Baja por `parent_id` en vivo, como el hub de imágenes, y no solo por
+    `node_path_ids` (ese campo se copia al crear el reporte y queda incompleto si al nodo le faltaba
+    su ruta o se movió después)."""
+    if cache is not None and node_id in cache:
+        return cache[node_id]
+    hijos: Dict[Optional[str], List[str]] = {}
+    async for n in db.location_nodes.find({"project_id": pid}, {"_id": 0, "id": 1, "parent_id": 1}):
+        hijos.setdefault(n.get("parent_id"), []).append(n["id"])
+    ids, pila = {node_id}, [node_id]
+    while pila:
+        for h in hijos.get(pila.pop(), []):
+            if h not in ids:
+                ids.add(h)
+                pila.append(h)
+    cond = [{"node_id": {"$in": list(ids)}}, {"node_path_ids": node_id}]
+    if cache is not None:
+        cache[node_id] = cond
+    return cond
+
+
 def _thumb_dataurl(b64_str: str, lado: int = 320) -> Optional[str]:
     """Miniatura JPEG (data URL) para el selector de fotos."""
     try:
@@ -11488,7 +11510,7 @@ async def list_fotos_semana_presentacion(
     hasta = datetime.combine(end_d + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
     q: dict = {"project_id": pid, "created_at": {"$gte": desde, "$lt": hasta}, "images.0": {"$exists": True}}
     if node_id:
-        q["$or"] = [{"node_id": node_id}, {"node_path_ids": node_id}]
+        q["$or"] = await _filtro_reportes_de_nodo(pid, node_id)
     reps = await db.reports.find(q, {
         "_id": 0, "id": 1, "title": 1, "created_at": 1, "node_path_names": 1, "images": 1, "photo_captions": 1,
         "actividades": 1,
@@ -11943,10 +11965,11 @@ async def export_presentacion_pptx(pid: str, pres_id: str, user: dict = Depends(
         if _fin:
             _d0 = datetime.combine(_fin - timedelta(days=6), datetime.min.time(), tzinfo=timezone.utc)
             _d1 = datetime.combine(_fin + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+            _cache_nodos: dict = {}
             for b_ in _con_auto:
                 q_: dict = {"project_id": pid, "created_at": {"$gte": _d0, "$lt": _d1}, "images.0": {"$exists": True}}
                 if b_.get("node_id"):
-                    q_["$or"] = [{"node_id": b_["node_id"]}, {"node_path_ids": b_["node_id"]}]
+                    q_["$or"] = await _filtro_reportes_de_nodo(pid, b_["node_id"], _cache_nodos)
                 usadas = {(f.get("report_id"), f.get("index")) for f in (b_.get("fotos") or []) if f.get("report_id")}
                 nuevas_ = []
                 async for r_ in db.reports.aggregate([

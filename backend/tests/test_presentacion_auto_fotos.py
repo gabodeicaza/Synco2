@@ -42,6 +42,13 @@ async def _scenario():
     await server.db.reports.insert_one({
         "project_id": pid, "id": str(uuid.uuid4()), "node_id": nid, "node_path_ids": [nid],
         "node_path_names": ["Estación 1"], "title": "Colado", "images": [PNG_B64] * 3, "created_at": now})
+    # Un poste colgado del intertramo cuyo reporte NO trae el intertramo en node_path_ids (ruta incompleta).
+    poste = str(uuid.uuid4())
+    await server.db.location_nodes.insert_one({"id": poste, "project_id": pid, "parent_id": nid, "name": "Poste 1",
+                                               "depth": 1, "order": 0, "is_leaf": True})
+    await server.db.reports.insert_one({
+        "project_id": pid, "id": str(uuid.uuid4()), "node_id": poste, "node_path_ids": [poste],
+        "node_path_names": ["Poste 1"], "title": "Poste", "images": [PNG_B64] * 2, "created_at": now})
     try:
         pres = await server.create_presentacion(
             pid, server.PresentacionIn(project_id=pid, fecha=now.date().isoformat()), user)
@@ -57,7 +64,7 @@ async def _scenario():
 
         out = await server.update_presentacion(pid, pres["id"], server.PresentacionPatch(auto_fotos=True), user)
         assert out["auto_fotos"] is True
-        assert _n_pics(await _exportar(pid, pres["id"], user)) == 3          # encendido: las 3 fotos de la semana
+        assert _n_pics(await _exportar(pid, pres["id"], user)) == 5          # encendido: 3 del intertramo + 2 de su poste
 
         await server.update_presentacion(pid, pres["id"], server.PresentacionPatch(auto_fotos=False), user)
         assert _n_pics(await _exportar(pid, pres["id"], user)) == 0
