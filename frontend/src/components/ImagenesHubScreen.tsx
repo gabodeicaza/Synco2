@@ -53,6 +53,11 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
   // Filtro por ubicación (estación / intertramo): null = todas.
   const [ubicaciones, setUbicaciones] = useState<ImagenUbicacion[]>([]);
   const [ubicacion, setUbicacion] = useState<string | null>(null);
+  // Segundo nivel: postes de la ubicación elegida.
+  const [postes, setPostes] = useState<ImagenUbicacion[]>([]);
+  const [poste, setPoste] = useState<string | null>(null);
+  // Nodo que realmente filtra: el poste si hay uno elegido; si no, la ubicación.
+  const filtroNodo = poste ?? ubicacion;
 
   const [items, setItems] = useState<ImagenHub[]>([]);
   const [total, setTotal] = useState(0);
@@ -84,11 +89,23 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     return () => { vivo = false; };
   }, [projectId, rango.desde, rango.hasta]);
 
+  // Postes de la ubicación elegida con fotos en el periodo.
+  useEffect(() => {
+    setPoste(null);
+    setPostes([]);
+    if (!ubicacion) return;
+    let vivo = true;
+    api.listImagenesUbicaciones(projectId, rango.desde, rango.hasta, ubicacion)
+      .then((r) => { if (vivo) setPostes(r.items); })
+      .catch(() => { if (vivo) setPostes([]); });
+    return () => { vivo = false; };
+  }, [projectId, rango.desde, rango.hasta, ubicacion]);
+
   const cargar = useCallback(async () => {
     setCargando(true);
     setError(null);
     try {
-      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, 0, PAGINA, ubicacion);
+      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, 0, PAGINA, filtroNodo);
       setItems(r.items);
       setTotal(r.total);
       setHayMas(r.has_more);
@@ -100,7 +117,7 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     } finally {
       setCargando(false);
     }
-  }, [projectId, rango.desde, rango.hasta, ubicacion]);
+  }, [projectId, rango.desde, rango.hasta, filtroNodo]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
@@ -108,7 +125,7 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     if (cargandoMas || !hayMas) return;
     setCargandoMas(true);
     try {
-      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, items.length, PAGINA, ubicacion);
+      const r = await api.listImagenesHub(projectId, rango.desde, rango.hasta, items.length, PAGINA, filtroNodo);
       setItems((prev) => [...prev, ...r.items]);
       setTotal(r.total);
       setHayMas(r.has_more);
@@ -137,7 +154,7 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
     if (descargando) return;
     setDescargando(true);
     try {
-      const { blob, filename } = await api.downloadImagenesZip(projectId, rango.desde, rango.hasta, ubicacion);
+      const { blob, filename } = await api.downloadImagenesZip(projectId, rango.desde, rango.hasta, filtroNodo);
       await downloadBlob(blob, filename, 'application/zip');
     } catch (e: any) {
       Alert.alert('No se pudo descargar', e?.message || 'Intenta de nuevo');
@@ -223,6 +240,32 @@ export function ImagenesHubScreen({ projectId }: { projectId: string }) {
               );
             })}
           </ScrollView>
+          {postes.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.ubicRow, styles.posteRow]}>
+              <Pressable
+                accessibilityRole="button" accessibilityLabel="Mostrar fotos de todos los postes"
+                onPress={() => setPoste(null)}
+                style={[styles.ubicChip, styles.posteChip, poste === null && { backgroundColor: acento, borderColor: acento }]}
+              >
+                <Text style={[styles.ubicTxt, poste === null && { color: textoHeader }]}>Todos los postes</Text>
+              </Pressable>
+              {postes.map((p) => {
+                const activo = poste === p.id;
+                return (
+                  <Pressable
+                    accessibilityRole="button" key={p.id}
+                    accessibilityLabel={`Filtrar por poste ${p.nombre}`}
+                    onPress={() => setPoste(activo ? null : p.id)}
+                    style={[styles.ubicChip, styles.posteChip, activo && { backgroundColor: acento, borderColor: acento }]}
+                  >
+                    <Text style={[styles.ubicTxt, activo && { color: textoHeader }]} numberOfLines={1}>
+                      {p.nombre} · {p.n_fotos}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
         </View>
       ) : null}
 
@@ -360,6 +403,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1,
     borderColor: colors.border, backgroundColor: colors.surface, maxWidth: 220,
   },
+  posteRow: { paddingTop: 0 },
+  posteChip: { paddingVertical: 5, backgroundColor: colors.bg },
   ubicTxt: { fontSize: 12, fontWeight: '700', color: colors.text },
   descargaBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: spacing.sm, padding: spacing.lg },

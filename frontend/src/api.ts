@@ -3156,8 +3156,8 @@ export const api = {
     request<{ ok: boolean }>('DELETE', `/projects/${pid}/fuerza-trabajo/materiales/${id}`),
   listImagenesHub: (pid: string, desde: string, hasta: string, skip = 0, limit = 60, ubicacion?: string | null) =>
     request<ImagenesHubResp>('GET', `/projects/${pid}/imagenes?desde=${desde}&hasta=${hasta}&skip=${skip}&limit=${limit}${ubicacion ? `&ubicacion=${encodeURIComponent(ubicacion)}` : ''}`),
-  listImagenesUbicaciones: (pid: string, desde: string, hasta: string) =>
-    request<{ items: ImagenUbicacion[]; total: number }>('GET', `/projects/${pid}/imagenes/ubicaciones?desde=${desde}&hasta=${hasta}`),
+  listImagenesUbicaciones: (pid: string, desde: string, hasta: string, padre?: string | null) =>
+    request<{ items: ImagenUbicacion[]; total: number }>('GET', `/projects/${pid}/imagenes/ubicaciones?desde=${desde}&hasta=${hasta}${padre ? `&padre=${encodeURIComponent(padre)}` : ''}`),
   getImagenHub: (pid: string, rid: string, idx: number) =>
     request<{ image: string }>('GET', `/projects/${pid}/imagenes/${rid}/${idx}`),
   downloadImagenesZip: (pid: string, desde: string, hasta: string, ubicacion?: string | null) =>

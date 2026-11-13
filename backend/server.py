@@ -17545,12 +17545,15 @@ async def _imagenes_reportes(pid: str, ini: datetime, fin: datetime, ubicacion: 
 
 @api.get("/projects/{pid}/imagenes/ubicaciones")
 async def list_imagenes_ubicaciones(
-    pid: str, desde: str, hasta: str,
+    pid: str, desde: str, hasta: str, padre: Optional[str] = None,
     user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB, ROLE_JEFE)),
 ):
     """Ubicaciones (nodos de primer nivel: estaciones / intertramos) que tienen fotos
     en el periodo, con su número de fotos, en el orden por números del nombre
-    (C40, S41... C52). Alimenta el filtro del hub de imágenes."""
+    (C40, S41... C52). Alimenta el filtro del hub de imágenes.
+
+    Con `padre` (id de nodo) devuelve en cambio los hijos directos de ese nodo
+    (los postes de una ubicación) que tienen fotos, contando las de sus descendientes."""
     proyecto = await ensure_project_access(user, pid)
     ini, fin = _imagenes_rango(desde, hasta, proyecto)
     nodos = await db.location_nodes.find(
@@ -17559,16 +17562,17 @@ async def list_imagenes_ubicaciones(
     por_id = {n["id"]: n for n in nodos}
 
     def _ubicacion_de(nid):
-        """Ancestro de profundidad 1 del nodo (o el propio nodo si ya lo es)."""
+        """Sin `padre`: ancestro de profundidad 1 del nodo (o el propio nodo si ya lo es).
+        Con `padre`: el hijo directo de `padre` del que desciende el nodo."""
         n, saltos = por_id.get(nid), 0
         while n is not None and saltos < 50:
-            if n.get("depth") == 1:
+            if (n.get("parent_id") == padre) if padre else (n.get("depth") == 1):
                 return n
             n = por_id.get(n.get("parent_id"))
             saltos += 1
         return None
 
-    reps = await _imagenes_reportes(pid, ini, fin)
+    reps = await _imagenes_reportes(pid, ini, fin, padre)
     conteo: Dict[str, int] = {}
     sin_ubicacion = 0
     for r in reps:
