@@ -19414,11 +19414,22 @@ async def list_events(
     range: str = "upcoming",  # upcoming | past | all
     limit: int = 500,
     mine: int = 0,
+    desde: Optional[str] = None,  # YYYY-MM-DD (día del proyecto), inclusivo
+    hasta: Optional[str] = None,  # YYYY-MM-DD (día del proyecto), inclusivo
     user: dict = Depends(current_user),
 ):
     """Lista eventos. Cualquier miembro del proyecto puede leer."""
     proj_ev = await ensure_project_access(user, pid)
     q: dict = {"project_id": pid}
+    ventana_ini: Optional[datetime] = None
+    ventana_fin: Optional[datetime] = None
+    try:
+        if desde:
+            ventana_ini = inicio_dia_utc(date.fromisoformat(desde[:10]), proj_ev)
+        if hasta:
+            ventana_fin = inicio_dia_utc(date.fromisoformat(hasta[:10]) + timedelta(days=1), proj_ev)
+    except ValueError:
+        raise HTTPException(400, "Fecha inválida en desde/hasta")
     now = datetime.now(timezone.utc)
     # "Hoy" es el día del PROYECTO (antes se cortaba a medianoche UTC y por la
     # tarde-noche de CDMX se ocultaban los eventos del día en curso).
@@ -19428,6 +19439,13 @@ async def list_events(
     elif range == "past":
         q["start_at"] = {"$lt": inicio_hoy}
     # 'all' → sin filtro
+    if ventana_ini or ventana_fin:
+        rng = dict(q.get("start_at") or {})
+        if ventana_ini:
+            rng["$gte"] = max(rng["$gte"], ventana_ini) if "$gte" in rng else ventana_ini
+        if ventana_fin:
+            rng["$lt"] = min(rng["$lt"], ventana_fin) if "$lt" in rng else ventana_fin
+        q["start_at"] = rng
     if mine:
         # Autor o asistente asignado — mismo criterio que "Mis Minutas".
         q["$or"] = [
@@ -19510,6 +19528,10 @@ async def list_events(
         virtuales = [v for v in virtuales if v["start_at"] >= start_today]
     elif range == "past":
         virtuales = [v for v in virtuales if v["start_at"] < start_today]
+    if ventana_ini:
+        virtuales = [v for v in virtuales if v["start_at"] >= ventana_ini]
+    if ventana_fin:
+        virtuales = [v for v in virtuales if v["start_at"] < ventana_fin]
     items = items + virtuales
     items.sort(key=lambda it: it["start_at"], reverse=(range == "past"))
     items = items[:safe_limit]

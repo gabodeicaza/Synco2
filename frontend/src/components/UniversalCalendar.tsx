@@ -91,14 +91,21 @@ export default function UniversalCalendar({ projectId, userId, isCoord }: Props)
   const [error, setError] = useState<string | null>(null);
   const [selectedDate, setSelectedDate] = useState<string>(todayYmd());
   const [editor, setEditor] = useState<EditorState>(null);
+  // Mes visible (YYYY-MM): se piden solo los eventos de ese mes ± 1 para no toparse con el límite de filas.
+  const [mes, setMes] = useState<string>(todayYmd().slice(0, 7));
+  const mesRef = React.useRef(mes);
+  mesRef.current = mes;
 
   const load = useCallback(async (silent = false) => {
     if (!projectId) { setLoading(false); setError('Sin proyecto asignado'); return; }
     try {
       if (!silent) setLoading(true);
       setError(null);
+      const base = dayjs(`${mesRef.current}-01`);
+      const desde = base.subtract(1, 'month').startOf('month').format('YYYY-MM-DD');
+      const hasta = base.add(1, 'month').endOf('month').format('YYYY-MM-DD');
       const [evs, ars, mbs] = await Promise.all([
-        api.listEvents(projectId, 'all', 1000),
+        api.listEvents(projectId, 'all', 1000, false, desde, hasta),
         api.listAreas(projectId).catch(() => [] as Area[]),
         api.listProjectMembers(projectId).catch(() => [] as User[]),
       ]);
@@ -114,6 +121,8 @@ export default function UniversalCalendar({ projectId, userId, isCoord }: Props)
   }, [projectId]);
 
   useEffect(() => { load(false); }, [load]);
+  // Al cambiar de mes se recarga la ventana en silencio (el calendario no parpadea).
+  useEffect(() => { load(true); }, [mes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Construye markedDates con sistema multi-dot.
   // Un dia con eventos de varias disciplinas muestra varios puntos.
@@ -200,6 +209,7 @@ export default function UniversalCalendar({ projectId, userId, isCoord }: Props)
               <Calendar
                 current={selectedDate}
                 onDayPress={(d) => setSelectedDate(d.dateString)}
+                onMonthChange={(m) => setMes(`${m.year}-${String(m.month).padStart(2, '0')}`)}
                 markingType="multi-dot"
                 markedDates={markedDates}
                 // Domingo primero — misma convención de semana natural que el resto de la app

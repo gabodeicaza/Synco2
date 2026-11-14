@@ -3924,8 +3924,8 @@ export const api = {
     return { blob: await res.blob(), filename: (m && m[1]) || `reporte_${period}.pptx` };
   },
 
-  listEvents: (pid: string, range: string = 'upcoming', limit = 500, mine = false) =>
-    request<ProjectEvent[]>('GET', `/projects/${pid}/events?range=${range}&limit=${limit}${mine ? '&mine=1' : ''}`),
+  listEvents: (pid: string, range: string = 'upcoming', limit = 500, mine = false, desde?: string, hasta?: string) =>
+    request<ProjectEvent[]>('GET', `/projects/${pid}/events?range=${range}&limit=${limit}${mine ? '&mine=1' : ''}${desde ? `&desde=${desde}` : ''}${hasta ? `&hasta=${hasta}` : ''}`),
   createEvent: (pid: string, payload: any) => request<ProjectEvent>('POST', `/projects/${pid}/events`, payload),
   updateEvent: (eid: string, payload: any) => request<ProjectEvent>('PATCH', `/events/${eid}`, payload),
   deleteEvent: (eid: string) => request<{ ok: boolean }>('DELETE', `/events/${eid}`),
