@@ -8636,13 +8636,27 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
             filas = [(n, d.get(fecha.day) or 0) for n, d in matriz.get(cat, {}).items()]
             return sorted([f for f in filas if f[1] > 0], key=lambda f: (-f[1], f[0].lower()))
 
+        equipo = del_dia("maquinaria")
+        # La matriz mensual solo deja el equipo que coincide con la lista de la pantalla Equipo; lo
+        # reportado hoy con otro nombre se perdía y el PDF decía "sin equipo". Se suma lo que falte.
+        conocidos = {_ft_key(n) for n, _q in equipo}
+        crudo: dict = {}
+        async for r in db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lte": fin}}, {"equipment": 1}):
+            for s in (r.get("equipment") or []):
+                qty, desc = _parse_qty_desc(s)
+                desc = _ft_limpia_nombre(desc)
+                if desc and qty > 0 and _ft_key(desc) not in conocidos:
+                    crudo[desc] = crudo.get(desc, 0) + qty
+        if crudo:
+            equipo = sorted(equipo + list(crudo.items()), key=lambda f: (-f[1], f[0].lower()))
+
         asist = await _asistencia_calcular(pid, fecha, fecha)
         cuenta = {"ok": 0, "just": 0, "no": 0, "pend": 0}
         for per in asist["personas"]:
             c = _asistencia_celda(per, iso, asist)
             if c in cuenta:
                 cuenta[c] += 1
-        return {"personal": del_dia("personal"), "equipo": del_dia("maquinaria"),
+        return {"personal": del_dia("personal"), "equipo": equipo,
                 "supervision": {"total": len(asist["personas"]), "asistieron": cuenta["ok"], "justificadas": cuenta["just"],
                                 "faltas": cuenta["no"], "sin_registro": cuenta["pend"]}}
 
