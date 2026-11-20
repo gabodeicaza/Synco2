@@ -8573,10 +8573,28 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
             return None
         return {"tmax": max(t) if t else None, "tmin": min(t) if t else None, "viento": max(w) if w else None, "lluvia": max(p) if p else None}
 
+    async def fuerza() -> dict:
+        matriz = await _ft_matriz_mensual(pid, fecha.year, fecha.month)
+
+        def del_dia(cat: str) -> list:
+            filas = [(n, d.get(fecha.day) or 0) for n, d in matriz.get(cat, {}).items()]
+            return sorted([f for f in filas if f[1] > 0], key=lambda f: (-f[1], f[0].lower()))
+
+        asist = await _asistencia_calcular(pid, fecha, fecha)
+        cuenta = {"ok": 0, "just": 0, "no": 0, "pend": 0}
+        for per in asist["personas"]:
+            c = _asistencia_celda(per, iso, asist)
+            if c in cuenta:
+                cuenta[c] += 1
+        return {"personal": del_dia("personal"), "equipo": del_dia("maquinaria"),
+                "supervision": {"total": len(asist["personas"]), "asistieron": cuenta["ok"], "justificadas": cuenta["just"],
+                                "faltas": cuenta["no"], "sin_registro": cuenta["pend"]}}
+
     datos["avance"] = await seccion("avance", _reporte_dir_avance(pid, project, fecha))
     datos["calidad"] = await seccion("control de calidad", calidad())
     datos["actividades"] = await seccion("actividades", actividades())
     datos["pendientes"] = await seccion("pendientes", pendientes())
+    datos["fuerza"] = await seccion("personal y equipo", fuerza())
     datos["clima"] = await seccion("clima", clima())
     return datos
 
@@ -8714,8 +8732,47 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     else:
         story.append(vacio("Sin actividades registradas hoy."))
 
+    # --- Personal y equipo en obra ---
+    story += [CondPageBreak(3.5 * cm), Paragraph("5. Personal y equipo en obra", h2)]
+    fz = d.get("fuerza")
+    if fz and (fz["personal"] or fz["equipo"] or fz["supervision"]["total"]):
+        n_pers = sum(q for _, q in fz["personal"])
+        n_eq = sum(q for _, q in fz["equipo"])
+        story.append(Paragraph(f"<b>Personal en obra:</b> {n_pers:g} · <b>Equipo y maquinaria:</b> {n_eq:g} unidad(es).", base))
+
+        def lista(titulo, filas):
+            rows = [[P(titulo, negrita), P("Cant.", negrita)]] + [[P(n), P(f"{q:g}")] for n, q in filas[:15]]
+            if len(filas) > 15:
+                rows.append([P(f"…y {len(filas) - 15} más", chico), P("")])
+            t = Table(rows, colWidths=[W * 0.36, W * 0.1], repeatRows=1)
+            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("BACKGROUND", (0, 0), (-1, 0), HexColor("#EFF6FF")),
+                                   ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+            return t
+
+        if fz["personal"] or fz["equipo"]:
+            story.append(Spacer(1, 3))
+            lado = Table([[lista("Personal por puesto", fz["personal"]) if fz["personal"] else vacio("Sin personal reportado."),
+                           lista("Equipo y maquinaria", fz["equipo"]) if fz["equipo"] else vacio("Sin equipo reportado.")]],
+                         colWidths=[W * 0.5, W * 0.5])
+            lado.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+            story.append(lado)
+        else:
+            story.append(vacio("Sin personal ni equipo reportado hoy en obra."))
+        sv = fz["supervision"]
+        if sv["total"]:
+            texto = f"<b>Equipo de supervisión:</b> {sv['asistieron']} de {sv['total']} presentes"
+            if sv["justificadas"]:
+                texto += f" · {sv['justificadas']} justificada(s)"
+            if sv["faltas"]:
+                texto += f" · {sv['faltas']} falta(s)"
+            if sv["sin_registro"]:
+                texto += f" · {sv['sin_registro']} sin registro aún"
+            story += [Spacer(1, 3), Paragraph(texto + ".", base)]
+    else:
+        story.append(vacio("Sin personal ni equipo reportado hoy."))
+
     # --- Clima ---
-    story += [CondPageBreak(3.5 * cm), Paragraph("5. Clima", h2)]
+    story += [CondPageBreak(3.5 * cm), Paragraph("6. Clima", h2)]
     cl = d.get("clima")
     if cl:
         partes = []
@@ -8732,7 +8789,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     # --- Fotos ---
     fotos = [f for f in ((cal or {}).get("fotos") or []) if f.get("thumb")][:6]
     if fotos:
-        story += [CondPageBreak(3.5 * cm), Paragraph("6. Fotos del día", h2)]
+        story += [CondPageBreak(3.5 * cm), Paragraph("7. Fotos del día", h2)]
         celdas = []
         for f in fotos:
             try:

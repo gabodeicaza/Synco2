@@ -115,7 +115,7 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
       <ScrollView contentContainerStyle={[st.scroll, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
         <View style={st.col}>
           <Text style={st.intro}>
-            PDF interno con el avance y la curva S, lo registrado hoy en control de calidad, actividades, alertas y clima.
+            PDF interno con el avance y la curva S, lo registrado hoy en control de calidad, actividades, personal y equipo en obra, alertas y clima.
           </Text>
           {cargando ? <ActivityIndicator color={colors.primary} style={{ marginVertical: spacing.md }} /> : null}
           {error ? <InlineError message={error} /> : null}
