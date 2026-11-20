@@ -3481,6 +3481,8 @@ export const api = {
     _downloadFile(`${BASE}/projects/${pid}/reporte-directivos/pdf${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`, 'reporte-diario.pdf', 'No se pudo generar el PDF'),
   reporteDirEnviar: (pid: string, fecha?: string) =>
     request<{ enviados: number; archivo: string }>('POST', `/projects/${pid}/reporte-directivos/enviar${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`),
+  exportTrazConcretoXlsx: (pid: string, mes: string) =>
+    _downloadFile(`${BASE}/projects/${pid}/trazabilidad-concreto/export.xlsx?mes=${encodeURIComponent(mes)}`, 'DIR-CAL-008.xlsx', 'No se pudo exportar el Excel'),
   createTrazConcreto: (pid: string, body: Partial<Omit<TrazConcreto, 'id' | 'project_id' | 'created_by'>>) =>
     request<TrazConcreto>('POST', `/projects/${pid}/trazabilidad-concreto`, body),
   updateTrazConcreto: (pid: string, rid: string, body: Partial<Omit<TrazConcreto, 'id' | 'project_id' | 'created_by'>>) =>

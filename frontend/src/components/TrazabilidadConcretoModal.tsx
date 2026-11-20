@@ -12,9 +12,18 @@ import { api, TrazConcreto, TrazConcretoTipo } from '@/src/api';
 import { colors, radius, spacing } from '@/src/theme';
 import { Button } from '@/src/components/Button';
 import { confirm } from '@/src/utils/confirm';
+import { downloadBlob } from '@/src/utils/downloadBlob';
 import TrazabilidadConcretoEditor, { TRAZ_TIPOS, ollasDe } from '@/src/components/TrazabilidadConcretoEditor';
 
 const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+const MESES_LARGO = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const mesHoy = () => { const h = new Date(); return `${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}`; };
+function moverMes(mes: string, delta: number): string {
+  const [y, m] = mes.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+const etiquetaMes = (mes: string) => `${MESES_LARGO[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)}`;
 const LIMITE_MIN = 150; // garantía del concreto: tiempo máximo de salida de planta a término del colado
 
 function partesFecha(iso?: string | null) {
@@ -208,6 +217,8 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
   const [abierto, setAbierto] = useState<string | null>(null);
   const [editando, setEditando] = useState<TrazConcreto | null>(null);
   const [creando, setCreando] = useState(false);
+  const [mesExport, setMesExport] = useState(mesHoy());
+  const [exportando, setExportando] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -264,6 +275,18 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
     }
   }
 
+  async function exportar() {
+    try {
+      setExportando(true);
+      const { blob, filename } = await api.exportTrazConcretoXlsx(projectId, mesExport);
+      await downloadBlob(blob, filename, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    } catch (e: any) {
+      Alert.alert('No se pudo exportar', e?.message || 'Intentalo nuevamente.');
+    } finally {
+      setExportando(false);
+    }
+  }
+
   async function borrar(it: TrazConcreto) {
     const d = partesFecha(it.fecha);
     const ok = await confirm('Eliminar colado', `¿Eliminar el colado del ${d.dia} ${d.mes} ${d.anio} (${it.ubicacion || it.elemento})?`, {
@@ -306,6 +329,24 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
                 </View>
               </Pressable>
             ) : null}
+
+            <View style={st.exportar}>
+              <Ionicons name="download-outline" size={20} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={st.importarT}>Exportar a Excel (DIR-CAL-008)</Text>
+                <Text style={st.importarS}>Mismo formato de referencia: las 4 hojas del mes elegido.</Text>
+              </View>
+              <Pressable accessibilityRole="button" accessibilityLabel="Mes anterior" hitSlop={8} onPress={() => setMesExport(moverMes(mesExport, -1))}>
+                <Ionicons name="chevron-back" size={20} color={colors.text} />
+              </Pressable>
+              <Text style={st.mesTxt}>{etiquetaMes(mesExport)}</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel="Mes siguiente" hitSlop={8} onPress={() => setMesExport(moverMes(mesExport, 1))}>
+                <Ionicons name="chevron-forward" size={20} color={colors.text} />
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={exportar} disabled={exportando} style={st.btnExportar}>
+                {exportando ? <ActivityIndicator color="#fff" /> : <Text style={st.btnExportarTxt}>Exportar</Text>}
+              </Pressable>
+            </View>
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: spacing.md }}>
               {TRAZ_TIPOS.map((t) => (
@@ -364,6 +405,10 @@ const st = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '800', color: colors.text, flex: 1, textAlign: 'center' },
   nuevo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.primary },
   nuevoTxt: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  exportar: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: spacing.sm, padding: spacing.md, marginTop: spacing.sm, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  mesTxt: { minWidth: 110, textAlign: 'center', fontSize: 13, fontWeight: '800', color: colors.text },
+  btnExportar: { paddingHorizontal: spacing.md, paddingVertical: 9, borderRadius: radius.md, backgroundColor: colors.primary, minWidth: 84, alignItems: 'center' },
+  btnExportarTxt: { color: '#fff', fontWeight: '800', fontSize: 13 },
   importar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.primaryLight },
   importarT: { fontSize: 14, fontWeight: '800', color: colors.primaryDark },
   importarS: { fontSize: 12, color: colors.textBody },
