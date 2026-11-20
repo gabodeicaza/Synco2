@@ -8423,12 +8423,12 @@ REPORTE_DIR_REINTENTO_MIN = 10
 _REPORTE_DIR_HORA_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 _REPORTE_DIR_CORREO_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _REPORTE_DIR_SISTEMA = {"id": "sistema", "name": "Sistema", "role": ROLE_COORD}
-_DIAS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
-_MESES_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+_RD_DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+_RD_MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
 
 
-def _fecha_larga_es(d: date) -> str:
-    return f"{_DIAS_ES[d.weekday()]} {d.day} de {_MESES_ES[d.month - 1]} de {d.year}"
+def _fecha_larga_dir(d: date) -> str:
+    return f"{_RD_DIAS[d.weekday()]} {d.day} de {_RD_MESES[d.month - 1]} de {d.year}"
 
 
 class ReporteDirectivosConfigIn(BaseModel):
@@ -8633,7 +8633,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     story = []
     banda = Table([[P("REPORTE DIARIO DE AVANCE", ParagraphStyle("t", parent=base, fontName="Roboto-Bold", fontSize=16, leading=19, textColor=white))],
                    [P(d["proyecto"], ParagraphStyle("p", parent=base, fontSize=10, textColor=white))],
-                   [P(_fecha_larga_es(d["fecha"]).capitalize(), ParagraphStyle("f", parent=base, fontName="Roboto-Bold", fontSize=11, textColor=white))]],
+                   [P(_fecha_larga_dir(d["fecha"]).capitalize(), ParagraphStyle("f", parent=base, fontName="Roboto-Bold", fontSize=11, textColor=white))]],
                   colWidths=[W])
     banda.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), AZUL), ("LEFTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
     story += [banda, Spacer(1, 6)]
@@ -8870,7 +8870,7 @@ async def _reporte_dir_enviar(pid: str, project: dict, cfg: dict, fecha: date) -
     nombre_proy = _safe_filename(project.get("name") or "proyecto")
     archivo = f"Reporte-diario-{nombre_proy}-{fecha.isoformat()}.pdf"
     asunto = f"Reporte diario · {project.get('name') or 'Proyecto'} · {fecha.strftime('%d/%m/%Y')}"
-    cuerpo = (f"Reporte diario de avance del {_fecha_larga_es(fecha)}.\n\n"
+    cuerpo = (f"Reporte diario de avance del {_fecha_larga_dir(fecha)}.\n\n"
               "Se adjunta el resumen del día: avance y curva S, control de calidad, actividades, alertas y clima.\n\n"
               "Documento interno. Generado automáticamente por SynCo.")
     await asyncio.to_thread(_enviar_smtp_adjunto_sync, correos, asunto, cuerpo, pdf, archivo)
@@ -10631,7 +10631,7 @@ def _traz_xlsx(registros: List[dict], mes: str) -> bytes:
             ws.add_image(img)
 
     anio, mm = int(mes[:4]), int(mes[5:7])
-    periodo = _MESES_ES[mm - 1].upper()
+    periodo = _RD_MESES[mm - 1].upper()
     por_tipo: dict = {t: [] for t, _ in _TRAZ_XLSX_HOJAS}
     for r in sorted(registros, key=lambda x: (x.get("fecha") or "", str(x.get("created_at") or ""))):
         if (r.get("fecha") or "").startswith(mes) and r.get("tipo") in por_tipo:
@@ -10694,7 +10694,7 @@ async def exportar_traz_concreto_xlsx(pid: str, mes: Optional[str] = None, user:
         raise HTTPException(400, "mes inválido: usa AAAA-MM")
     registros = await db.trazabilidad_concreto.find({"project_id": pid, "fecha": {"$regex": f"^{mes}"}}).to_list(length=5000)
     datos = await asyncio.to_thread(_traz_xlsx, registros, mes)
-    nombre = f"DIR-CAL-008 TRAZABILIDAD DE CONTROL Y CONTRASTE CONCRETO FRESCO-REV {_MESES_ES[int(mes[5:7]) - 1].upper()}.xlsx"
+    nombre = f"DIR-CAL-008 TRAZABILIDAD DE CONTROL Y CONTRASTE CONCRETO FRESCO-REV {_RD_MESES[int(mes[5:7]) - 1].upper()}.xlsx"
     return StreamingResponse(io.BytesIO(datos), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
