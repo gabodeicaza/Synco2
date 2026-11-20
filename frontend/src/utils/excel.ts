@@ -60,6 +60,27 @@ export function mapPersonalRows(rows: any[][]): string[] {
 export function mapEquipoRows(rows: any[][]): EquipoRow[] {
   if (!Array.isArray(rows) || rows.length === 0) return [];
 
+  // 0. Formato "PROGRAMA DE MAQUINARIA" (tabla A4.1: nombre del equipo y luego una columna por
+  // día con cantidades). Ahí solo cuenta el nombre; lo demás son cantidades, no marca/modelo/serie.
+  const programaFila = rows.findIndex(row =>
+    row && Array.isArray(row) && row.slice(0, 6).some(cell => cleanStr(cell).startsWith('programa')));
+  if (programaFila !== -1) {
+    const colNombre = rows[programaFila].slice(0, 6).findIndex(cell => cleanStr(cell).startsWith('programa'));
+    const vistos = new Set<string>();
+    const nombres: EquipoRow[] = [];
+    rows.slice(programaFila + 1).forEach((row) => {
+      if (!row || !Array.isArray(row)) return;
+      const celda = row[colNombre];
+      if (typeof celda !== 'string') return;
+      const nombre = celda.trim().replace(/\s+/g, ' ');
+      const k = cleanStr(nombre);
+      if (!nombre || vistos.has(k)) return;
+      vistos.add(k);
+      nombres.push({ nombre, marca: '', modelo: '', serie: '' });
+    });
+    return nombres;
+  }
+
   // 1. Encontrar la fila de encabezados (buscando "nombre" o "equipo")
   let headerRowIdx = rows.findIndex(row =>
     row && Array.isArray(row) && row.some(cell => {

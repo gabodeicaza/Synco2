@@ -17116,19 +17116,33 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
     ini = datetime(y, m, 1, tzinfo=MX_TZ)
     fin = datetime(y + (m == 12), (m % 12) + 1, 1, tzinfo=MX_TZ)
     nombres: dict = {"personal": {}, "maquinaria": {}}  # clave -> nombre a mostrar
+    # Si el proyecto tiene su propia lista de equipo (pantalla Equipo), esa es la ÚNICA lista de
+    # maquinaria: ni el catálogo base ni lo reportado con otro nombre crean filas nuevas.
+    proy = await db.projects.find_one({"id": pid}, {"categorias_equipo": 1}) or {}
+    lista_equipo: dict = {}
+    for it in (proy.get("categorias_equipo") or []):
+        nom = _ft_norm(str(it).split(" :: ")[0])  # cada entrada es "nombre :: marca :: modelo :: serie"
+        if nom and not _ft_key(nom).startswith("programa de"):
+            lista_equipo.setdefault(_ft_key(nom), nom)
+    solo_lista = bool(lista_equipo)
     for cat, base in (("personal", _FT_CAT_PERSONAL), ("maquinaria", _FT_CAT_MAQUINARIA)):
+        if cat == "maquinaria" and solo_lista:
+            nombres[cat].update(lista_equipo)
+            continue
         for n in base:
             nombres[cat].setdefault(_ft_key(n), n)
     campos = (("personnel", "personal"), ("equipment", "maquinaria"))
     async for r in db.reports.find({"project_id": pid}, {"personnel": 1, "equipment": 1}).limit(20000):
         for field, cat in campos:
+            if cat == "maquinaria" and solo_lista:
+                continue
             for s in (r.get(field) or []):
                 desc = _ft_limpia_nombre(_parse_qty_desc(s)[1])
                 if desc:
                     nombres[cat].setdefault(_ft_key(desc), desc)
     manuales = await db.fuerza_trabajo_manual.find({"project_id": pid}, {"_id": 0}).to_list(length=20000)
     for d in manuales:  # lo importado desde Excel también forma parte del catálogo (en todos los meses)
-        if d.get("categoria") in nombres and d.get("nombre"):
+        if d.get("categoria") in nombres and d.get("nombre") and not (d["categoria"] == "maquinaria" and solo_lista):
             nombres[d["categoria"]].setdefault(_ft_key(d["nombre"]), d["nombre"])
     out: dict = {cat: {n: {} for n in d.values()} for cat, d in nombres.items()}
     cur = db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}},
@@ -17144,7 +17158,9 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
                 desc = _ft_limpia_nombre(desc)
                 if not desc:
                     continue
-                fila = out[cat][nombres[cat].get(_ft_key(desc), desc)]
+                fila = out[cat].get(nombres[cat].get(_ft_key(desc), desc))
+                if fila is None:  # fuera de la lista única de maquinaria
+                    continue
                 fila[dia] = fila.get(dia, 0) + qty
     # Lo importado desde Excel del mes manda sobre lo derivado de los reportes, solo en los
     # días que el archivo trae (no se suma, para no contar doble).
@@ -17645,20 +17661,25 @@ def _ft_parse_hoja_xlsx(ws, y: int, m: int) -> dict:
     y las filas de datos van debajo hasta la primera con nombre vacío."""
     import calendar
     filas = list(ws.iter_rows(values_only=True))
-    hi = next((i for i, r in enumerate(filas) if len(r) > 3 and isinstance(r[3], str)
-               and r[3].strip().upper().startswith("PROGRAMA")), None)
+    hi, cn = None, 3
+    for i, r in enumerate(filas):
+        c = next((j for j in range(min(len(r), 6)) if isinstance(r[j], str)
+                  and r[j].strip().upper().startswith("PROGRAMA")), None)
+        if c is not None:
+            hi, cn = i, c
+            break
     if hi is None or hi + 1 >= len(filas):
         raise HTTPException(400, f'La hoja "{ws.title}" no tiene el encabezado "PROGRAMA DE ..."')
     dias_mes = calendar.monthrange(y, m)[1]
     cols = {}
     for j, v in enumerate(filas[hi + 1]):
-        if j >= 4 and isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= int(v) <= dias_mes:
+        if j > cn and isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= int(v) <= dias_mes:
             cols[j] = int(v)
     if not cols:
         raise HTTPException(400, f'La hoja "{ws.title}" no trae días del mes en la fila bajo el encabezado')
     out: dict = {}
     for r in filas[hi + 2:]:
-        nombre = _ft_norm(str(r[3])) if len(r) > 3 and r[3] is not None else ""
+        nombre = _ft_norm(str(r[cn])) if len(r) > cn and r[cn] is not None else ""
         if not nombre:
             continue
         fila = out.setdefault(nombre, {})
