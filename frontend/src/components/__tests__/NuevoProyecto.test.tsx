@@ -37,21 +37,37 @@ beforeEach(() => {
 });
 
 describe('Nuevo proyecto', () => {
-  it('marca cada campo obligatorio faltante junto a su campo y no crea nada', async () => {
+  it('solo el nombre es obligatorio: sin él no se crea nada', async () => {
     render(<NewProjectScreen />);
     await act(async () => { fireEvent.press(screen.getByText('Crear proyecto')); });
     expect(screen.getByText('El nombre del proyecto es obligatorio.')).toBeTruthy();
-    expect(screen.getByText('La constructora es obligatoria.')).toBeTruthy();
-    expect(screen.getByText('El número de contrato es obligatorio.')).toBeTruthy();
+    expect(screen.queryByText('La constructora es obligatoria.')).toBeNull();
+    expect(screen.queryByText('El número de contrato es obligatorio.')).toBeNull();
     expect(crearProyecto).not.toHaveBeenCalled();
+  });
+
+  it('constructora y contrato se pueden dejar vacíos, con una advertencia mientras no se llenen', async () => {
+    crearProyecto.mockResolvedValue({
+      id: 'nuevo2', datos_pendientes: [{ clave: 'constructora', etiqueta: 'Contratista de obra' }, { clave: 'contract_number', etiqueta: 'Número de contrato' }],
+    });
+    render(<NewProjectScreen />);
+    expect(screen.getAllByText(/Todavía sin llenar/)).toHaveLength(2);
+    fireEvent.changeText(screen.getByLabelText('Nombre del proyecto'), 'Centro Escolar Metepec');
+    fireEvent.changeText(screen.getByLabelText('Constructora'), 'ICA');
+    expect(screen.getAllByText(/Todavía sin llenar/)).toHaveLength(1);
+    await act(async () => { fireEvent.press(screen.getByText('Crear proyecto')); });
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalled());
+    expect(crearProyecto).toHaveBeenCalledWith(expect.objectContaining({ name: 'Centro Escolar Metepec', constructora: 'ICA', contract_number: '' }));
+    expect(showToast).toHaveBeenCalledWith('Proyecto creado. Quedan por llenar: Contratista de obra, Número de contrato.');
   });
 
   it('el error de un campo se borra en cuanto se corrige (K-09)', async () => {
     render(<NewProjectScreen />);
     await act(async () => { fireEvent.press(screen.getByText('Crear proyecto')); });
+    expect(screen.getByText('El nombre del proyecto es obligatorio.')).toBeTruthy();
     fireEvent.changeText(screen.getByLabelText('Nombre del proyecto'), 'X');
     expect(screen.queryByText('El nombre del proyecto es obligatorio.')).toBeNull();
-    expect(screen.getByText('La constructora es obligatoria.')).toBeTruthy();
   });
 
   it('valida fechas: inexistente y término anterior al inicio', async () => {

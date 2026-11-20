@@ -12,6 +12,7 @@ import { t } from '@/src/i18n';
 import { ColorInput } from '@/src/components/ColorInput';
 import { FormField } from '@/src/components/FormField';
 import { InlineError } from '@/src/components/InlineError';
+import { InlineWarning } from '@/src/components/InlineWarning';
 import { SelectorTipoObra } from '@/src/components/SelectorTipoObra';
 import { TIPO_OBRA_DEFECTO, TipoObraElegible } from '@/src/utils/tipoObraModulos';
 import { useEnvio } from '@/src/hooks/useEnvio';
@@ -21,7 +22,7 @@ import { showToast } from '@/src/utils/toast';
 import { dmyAIso } from '@/src/utils/fecha';
 
 type Campo =
-  | 'nombre' | 'constructora' | 'contrato' | 'fechaInicio' | 'fechaTermino' | 'colorInstitucional' | 'colorTema';
+  | 'nombre' | 'fechaInicio' | 'fechaTermino' | 'colorInstitucional' | 'colorTema';
 
 // Los dos colores nacen prellenados con el mismo color de identidad: se comportan igual (P-03).
 const FORMULARIO_VACIO = {
@@ -50,8 +51,6 @@ export default function NewProjectScreen() {
   function validar(): boolean {
     const e: Partial<Record<Campo, string>> = {};
     if (!f.nombre.trim()) e.nombre = t('proyectoForm.errores.nombreObligatorio');
-    if (!f.constructora.trim()) e.constructora = t('proyectoForm.errores.constructoraObligatoria');
-    if (!f.contrato.trim()) e.contrato = t('proyectoForm.errores.contratoObligatorio');
     // Se captura DD-MM-AAAA; se compara en ISO (AAAA-MM-DD).
     const ini = dmyAIso(f.fechaInicio) ?? '';
     const fin = dmyAIso(f.fechaTermino) ?? '';
@@ -80,7 +79,10 @@ export default function NewProjectScreen() {
           description: f.descripcion.trim() || null,
           tipo_obra: tipoObra,
         });
-        showToast(t('proyectoForm.creado'));
+        const pendientes: { etiqueta: string }[] = (p as any).datos_pendientes || [];
+        showToast(pendientes.length
+          ? t('proyectoForm.creadoConPendientes', { datos: pendientes.map((d) => d.etiqueta).join(', ') })
+          : t('proyectoForm.creado'));
         reiniciar();
         router.replace({ pathname: '/(coord)/projects/[id]', params: { id: p.id } });
       } catch (e) {
@@ -104,15 +106,17 @@ export default function NewProjectScreen() {
           placeholder={t('proyectoForm.nombrePlaceholder')} editable={!guardando}
         />
         <FormField
-          label={t('proyectoForm.constructora')} obligatorio value={f.constructora}
-          onChangeText={alCambiar<string>('constructora', poner('constructora'))} error={errores.constructora}
+          label={t('proyectoForm.constructora')} value={f.constructora}
+          onChangeText={poner('constructora')}
           placeholder={t('proyectoForm.constructoraPlaceholder')} editable={!guardando}
         />
+        {!f.constructora.trim() ? <InlineWarning message={t('proyectoForm.pendienteAviso')} style={styles.aviso} /> : null}
         <FormField
-          label={t('proyectoForm.contrato')} obligatorio value={f.contrato}
-          onChangeText={alCambiar<string>('contrato', poner('contrato'))} error={errores.contrato}
+          label={t('proyectoForm.contrato')} value={f.contrato}
+          onChangeText={poner('contrato')}
           placeholder={t('proyectoForm.contratoPlaceholder')} editable={!guardando}
         />
+        {!f.contrato.trim() ? <InlineWarning message={t('proyectoForm.pendienteAviso')} style={styles.aviso} /> : null}
         <FormField
           label={t('proyectoForm.objeto')} value={f.objeto} onChangeText={poner('objeto')}
           placeholder={t('proyectoForm.objetoPlaceholder')} multiline inputStyle={styles.multilinea}
@@ -170,4 +174,5 @@ const styles = StyleSheet.create({
   flex: { flex: 1, backgroundColor: colors.bg },
   scroll: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, gap: spacing.xs },
   multilinea: { minHeight: 80 },
+  aviso: { marginTop: -spacing.xs, marginBottom: spacing.sm },
 });

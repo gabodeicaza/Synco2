@@ -34,6 +34,7 @@ export default function ProjectLayout() {
       <Stack.Screen name="actividades-particulares" />
       <Stack.Screen name="pendientes-generales" />
       <Stack.Screen name="resumen-periodo" />
+      <Stack.Screen name="informe-supervision" />
       <Stack.Screen name="aspectos-sociales" />
       <Stack.Screen name="electromecanica" />
       <Stack.Screen name="indicadores-seguridad" />

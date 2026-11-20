@@ -313,9 +313,21 @@ _DATOS_CONTRATO_CAMPOS = (
     "superintendente",  # solo se usa en SUPERVISIÓN: firma de la hoja final del informe
     # Datos que solo usa la "Ficha del proyecto" (`_ficha_proyecto_filas`); la hoja
     # "DATOS DE CONTRATO" no los imprime ni los cuenta como datos de un bloque.
-    "servicio", "plazo_dias", "residente",
+    "servicio", "plazo_dias", "residente", "correo", "telefono",
 )
-_DATOS_CONTRATO_SOLO_FICHA = ("superintendente", "servicio", "plazo_dias", "residente")
+_DATOS_CONTRATO_SOLO_FICHA = ("superintendente", "servicio", "plazo_dias", "residente", "correo", "telefono")
+
+
+def _datos_pendientes(proj: Optional[dict]) -> List[dict]:
+    """Datos base del proyecto que todavía no se han llenado (se permiten vacíos al crear).
+    Los informes los imprimen como "[__]" mientras falten."""
+    p = proj or {}
+    pend = []
+    if not str(p.get("constructora") or "").strip():
+        pend.append({"clave": "constructora", "etiqueta": "Contratista de obra"})
+    if not str(p.get("contract_number") or "").strip():
+        pend.append({"clave": "contract_number", "etiqueta": "Número de contrato"})
+    return pend
 
 
 def _sanitize_datos_contrato(value) -> dict:
@@ -537,8 +549,10 @@ TIPO_OBRA_LEGADO = "legado"
 
 class ProjectIn(BaseModel):
     name: str
-    constructora: str
-    contract_number: str
+    # Contratista y número de contrato pueden no conocerse al dar de alta el proyecto: se
+    # aceptan vacíos y el proyecto queda marcado con `datos_pendientes` hasta que se llenen.
+    constructora: str = ""
+    contract_number: str = ""
     objeto_contrato: Optional[str] = None  # Descripción institucional del objeto del contrato
     # Slide "DATOS DE CONTRATO" del informe PPTX — ver _sanitize_datos_contrato.
     datos_contrato: Optional[dict] = None
@@ -4496,6 +4510,7 @@ async def list_projects(user: dict = Depends(current_user)):
         it["tipo_obra"] = tipo_obra_de(it)
         it["modulos"] = _sanitize_modulos(it.get("modulos"))
         it["modulos_areas"] = _sanitize_modulos_areas(it.get("modulos_areas"))
+        it["datos_pendientes"] = _datos_pendientes(it)
     return items
 
 
@@ -4543,6 +4558,7 @@ async def create_project(body: ProjectIn, user: dict = Depends(require_role(ROLE
     }
     await db.projects.insert_one(doc)
     doc.pop("_id", None)
+    doc["datos_pendientes"] = _datos_pendientes(doc)
     return doc
 
 
@@ -4597,6 +4613,7 @@ async def get_project(pid: str, user: dict = Depends(current_user)):
     p["tz_offset_min"] = offset_min_proyecto(p)
     p["modulos"] = _sanitize_modulos(p.get("modulos"))
     p["modulos_areas"] = _sanitize_modulos_areas(p.get("modulos_areas"))
+    p["datos_pendientes"] = _datos_pendientes(p)
     return p
 
 
@@ -4806,6 +4823,7 @@ def _project_public(p: dict) -> dict:
     p["tz_offset_min"] = offset_min_proyecto(p)
     p["modulos"] = _sanitize_modulos(p.get("modulos"))
     p["modulos_areas"] = _sanitize_modulos_areas(p.get("modulos_areas"))
+    p["datos_pendientes"] = _datos_pendientes(p)
     return p
 
 
@@ -30708,6 +30726,1872 @@ async def delete_resumen_periodo(pid: str, rid: str, user: dict = Depends(requir
     if not res.deleted_count:
         raise HTTPException(404, "Resumen no existe")
     return {"ok": True}
+
+
+# === INFORME DE SUPERVISIÓN · FORMATO INNOVA (plantilla LabDirac) =============
+# PPTX de 15+ diapositivas con el diseño de "INNOVA Metepec · Informes de supervisión":
+# portada, ficha, resumen ejecutivo, avance de obra (actividades, avance por frente,
+# curva S, fotos), control de calidad (ensayes), programa e hitos, riesgos y acuerdos
+# y cierre. Se arma con formas nativas (editable en PowerPoint) y sale lista aunque
+# todavía falten datos: lo que no se tiene queda como "[__]" igual que la plantilla,
+# y la pantalla del informe lista qué falta y de dónde se llenará.
+#
+# Fuentes (ver `_innova_contexto`): Dirac (avance, curva S, frentes, hitos, estimaciones),
+# datos del proyecto (ficha), `resumenes_periodo` (cifras y mensajes capturados a mano,
+# que mandan sobre Dirac), reportes de campo (fotos) y módulos del Creador de módulos
+# con los campos de las plantillas de inicio Innova (hitos, riesgos, acuerdos, ensayes).
+# Se asume que la conexión a Dirac del proyecto trae el contrato de la OBRA supervisada.
+INNOVA_PH = "[__]"
+_IX = {
+    "bg": "F2F4F7", "navy": "0E1A2F", "navy2": "13264A", "ink": "1C2B48", "muted": "6B7689", "soft": "4A5568",
+    "acento": "5FBDEB", "teal": "1A6E9B", "card": "FBFCFD", "borde": "E1E6ED", "regla": "D5DBE4", "ph": "DDE3EB",
+    "pista": "E4E9F0", "prog": "A9B8CC", "claro": "B8C4D6", "nodo": "C9D1DC", "zebra": "EAEDF2",
+    "verde": "2E7D4F", "ambar": "B7791F", "rojo": "B42318",
+}
+_IX_SEM_COLOR = {"verde": _IX["verde"], "ambar": _IX["ambar"], "rojo": _IX["rojo"]}
+_IX_FUENTE_SORA, _IX_FUENTE_INTER = "Sora", "Inter"
+_IX_W, _IX_H = 12192000, 6858000
+_IX_MX, _IX_CW = 812800, 10883392  # margen izquierdo y ancho útil
+
+import base64  # noqa: E402
+
+# Imágenes de la plantilla (logos, arte de portada y de secciones, íconos), reducidas.
+_INNOVA_ASSETS_B64 = {
+    "arte_portada": (
+        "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"
+        "SUVORK5CYII="
+    ),
+    "arte_seccion": (
+        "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"
+        "lPEUdAAAAAAASUVORK5CYII="
+    ),
+    "dirac_blanco": (
+        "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"
+        "YII="
+    ),
+    "dirac_color": (
+        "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"
+    ),
+    "cliente": (
+        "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"
+        "YII="
+    ),
+    "chevron": (
+        "iVBORw0KGgoAAAANSUhEUgAAACQAAAA4CAYAAACVFFp4AAABkElEQVR42s2Z25HCMAxFr7Q1uJ8EhjpIJ4ROQh0MhH5cw+L92h2WgcGWrx/6TJ"
+        "zkRHMixbZMFz8H4IDEEOC4bN0McggA7K9+RcCQfPEd47JzNyaQAoB842i5OHylZzYKaNm5m9wxphNh2F/9Sgf6g4IhUwHDdPEz1aHHaO2TPh84"
+        "bdwIQfKNg2Kdzn6gA7WW/CVQS8n13YlWksunAbUl108DakuuUW9bUfIooJo+aezAZetmC1QADilQkvqA0pJr8o0L+5QMVLpoquVtS0ouyIgSPm"
+        "kOUImimQVUQvJsILbk2UBsyQXEYEiuTCCG5FQghuSCApEzPVd0FvQMTWc/BMVqILmdNm6kZ8gE8/tBsKW2zjYea5j2IPLjOpP2BEOROldiei+z"
+        "zuffFVDNltjSu4Aj/Qet1GKp9gRjlnp/8cFU/LZO6LMO6/pP7F+ltpbYDFRrxV9aFL/sDOV2cCoQo4PTgFrsFGlPMG+lrilxVIbYHTwLqEbxiw"
+        "bqYbtTe4L5J3XJDp6codIdPAmotcTP8QOzsScp3TQDigAAAABJRU5ErkJggg=="
+    ),
+    "ic_check_circulo": (
+        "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"
+        "QpU6buKv0XmaGmi6uCGjMAAAAASUVORK5CYII="
+    ),
+    "ic_reloj": (
+        "iVBORw0KGgoAAAANSUhEUgAAAEwAAABQCAYAAACzg5PLAAAHq0lEQVR42u1bW2wcVxn+/rOzvixpLHd3tkmqYHqV24IEaulDZBxn12kKyC+oKU"
+        "jxejcksRFpoAiQQFRNgtpCH6oCqarIIe2ubdGIVOmD1QjXHjtx4qiFFpVWFVZo65gmTtjZbbAj1mt79/w8YCR7ZuzY7s7sup3vbc6ZOWfOd27/"
+        "FXDhwoULFy5cuHDhwoULFy5cuHDh4rMDKvYPxAZGKkjesImJ75USKkB+IlnNABPRVWbWiSgp8/yXymr1jfb7aOYzR1hUS9aDxQ9AsgEg/zI/Tz"
+        "LQ4wF+82JY/eunlrDW7jHflM/7BIDdAG4oTKucZtChiqrAU06tPNsJ2/5HLvP5048D/FMAZTZ1kwGwP5MOPHv8YcqvWsJiryXvYA8NAVCX+Mk4"
+        "gEsA3mdAAXAbARuWviLpQt7Lm7rq1curjrCYltzOoD/gfwNfYEfhbQb/2kve14+Gq0cXfo8p2p+8FaB6gH4O4I5Fus4K0DdfDAf6Vw1hUS15CK"
+        "BHFqiWAF6mPD8WfyD4j5W039Kb/AoJehLANgDCei5woCOsHixpwlp7P66aovwpEL5sTRT9ylPOT79Qp14rRH8tfRN+ouyBRSZnMFOZffD4po2T"
+        "JUdY65vsnRpPjQC42epsIpn/WnzrunftWNGR3mSdENQDwGdRPZwIBe4GEReiL1Gon576d/olK7IIeMNTjo1LJaulP/X9qKZfjGr6pZY+vW0p33"
+        "RuDZ4V3twXAAxbVNe2aOnfl9QKi2n6HgbazY3z0/Fw8GdLbad5UF/vmcHFORMpM5XZNUveUswU7U+1z8p6xqpIR2Ogq+grLNqfvoeBw6YfJNq7"
+        "HLIAQMmLGsM/iapM2dqlTz9xIqzuAWO/VVWkN3VXUQlr7R7zgeUZi3a6O0KB54ul7yUa1V+CcMo4ViF4qLV7zFc0wrI+pRNAtVHXy6QDDxVbqc"
+        "9UZL8BcNpQXD3l8x4rCmG7tKs1BPqWUXSgPNcdf5imi03Y8U0bJ0mIulm5by6aWvr0Ox0nLIfcIYtDftdKhVE7EN8SGCZQzHye4YijhLX0TfgB"
+        "NBm3YjwcjKPEEA8HOmf107moj/RcucW5FUbTu81XOj2DkgU9aSzxKMoPHSOMwLuMOzTjmzxUqnSNCv8RANn5uqZsdoSw1t6PqyysBScKqa8VGq"
+        "e2UI5BhnOL/CuRy5ZN2LTI15tWnKD9KHFwLveE+fCXD9hOGAObjYp1fEtguNQJ69y2LgngfcPZUu/EGXa/4fkSVg34Q8Mau9cJwtYbnj9YPXyJ"
+        "YYPlwe8EYUZl+PyqIUzwe4aSCicI8xnsJn+3c4wzJN6K9qX2Ngyw8slbk0bCFCcImyc+CBIjhSInD5mzKL4ZxM/VyNR/Yv364eZBff2K21fEhz"
+        "C7AT12E1Y5b85Y3lIowjq3qG8CeGeB6jJmtHlmMBbV9NOR3mTdctv35OStJiV9mX5MsUKn6Vxh5q5CbkGZy28FMHSd1+qFoDNRTb+4vO0q7jHZ"
+        "EBzYkhOG5ztRYHkpEVbr8l5sAKMdwGKmonnbddefxm9cfDbISFjWCcKMXuXb7Djsu+rVy4lGtW1UBD7HRHtB+GiR18uY0ZbzTr+8uBIsaw1CeN"
+        "oJwv5smmWb9cCOUOD5REj9PEjWARhY5PWvXsdsYDjD+C3bCSPgtKGoKjaQqnVCjEqEbhpKhNWQzOVvAvg585aiBW/sSM+VIIDbDXreoO2ElUmP"
+        "qROWfBBwVi9MhIP7MunAGgJaZy+Jl/Je3rbgRCvKY2bXm3jNEb9kVNPPG0w8uUxldm2pmngaBlipkalr8yV7TifCwYAjBkQGHTVKzL5M5b5S1Y"
+        "hqZHqPUQ0iiC7nTNRcZna9E/+4hLXuX5ik/lzut44R1tG4Ng2g21AcjGnJWKlRFdNSEYubfLBz27oRR91sCpR9Vlv1k/j8Ch+hnaplcNx82GOP"
+        "437Jo+HqUQafMLZHhLOxgZGKYpO1/dxHlSzlWcswhkb1fFFCBSoyuYiFO15lueZEsQnzZStOmkPaOV2emfkOihVb0d60IQPybLZwx389pumPFo"
+        "usaJ/+OBgNJk1SiLr2pg2ZooY7JUL+9wDebeEseTbWrx8Gs3PJE8wU1fQjIBw0X+LYUQhnTcEGE+vXjzHj2xZVwzKX3zzrtbENOwcvq3JGGQRQ"
+        "ayE4tica1TaUUsjmBQo0M2AVOl4rFM/oTi0VsousSG+yTs4oFyzJAr2bCAe+V6i+RCGtCpOCv8igc1b3gwRrsX79WPNA8vZC9dnSN+GPaslDQt"
+        "AZq4BgBk5m0v77ChUQbFucfkzTDzDMYZNz8A4RHYyHAidsitOXIP5RIhT8HVZLJshOLRWS4Fev48oaB/ACSA7lif7W1aB+YLUaWrvHfJNrvHcT"
+        "0/3E/Oh1MkHGBRCyK9PN1hss0nMlKBTPaeuzZTES6Z8MXCNwzWyeUtkSjQLnlHJ+sFCJE0VL/2vpSzUT8TMAgjYN4wKIH0mE1FfxaUowjfbpOw"
+        "D8ZIHUmuVCMuh1In7KCaKKmpG742R6rbdcflcCTQR8aRnpgVdAeBvAK5mKbGcxDJZFz/n+f57S9NV/1ZJQVIb0g8UMQ/qJMAFJOnuEnkndOGx3"
+        "8qgLFy5cuHDhwoULFy5cuFgS/gu4M8yYH9NwmQAAAABJRU5ErkJggg=="
+    ),
+    "ic_reloj2": (
+        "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"
+        "AASUVORK5CYII="
+    ),
+    "ic_alerta": (
+        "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"
+    ),
+    "ic_check": (
+        "iVBORw0KGgoAAAANSUhEUgAAAFAAAABQCAYAAACOEfKtAAAECklEQVR42u2abYhUVRjH/+fMnWUYsC0h3Z1ZX9pIIhERqUDKD4bYqisobSRZob"
+        "t7p912pg2lPpgwkdSnip27rs7MuqtRBEkgGiq9EYXgC0ukKBTVh9qZ3UTWdAVXd+Y8fXCR3XuH65Z3Xu7d5/fxXDjnuf/7vJ1zD8AwDMMwDMMw"
+        "DMMwDMMwDMMwDMMwDMN4GTFTXnROZ1+9RrlXQLg8RsGDI8aWa07Mq80E8epi+x5RKj8AiFkAEMCNBQB2ODG39Lx4b/TOJvhOAJh1J+wEVjo1v6"
+        "cFfCz+eZVSdIiA+snjBDrv1BqeDuGrI1cNAKtMw79q47kd7IF3Ifx6ejsBuml4FEJu+HNv+xWuwjaEor2NEHTE8oBoddbQv3FyLelB8ZYVFE/Q"
+        "a06L5zkB53XsD0HSiQKB1pPt0nuKsaZnBAzpyaCS6jAIc0xJ6rvasXxnsdb1hoDxuERAHiDgcVOC/0NK0TSQioyzgDbUXql7B0CTueKSUusGP2"
+        "oZ4b2wnXix3pcE6GNrxZVrskbzV8Ve39WNdCiWfAqFxAPFSiGeqz1wXjT5cF7InybvcSdeKJVJtEZKZYcrc+D8tp4H8kIeM4tHhO+rZ1dHS2mL"
+        "6wRcrif9Oc3/GYBFpkeDoko1XYw/f6uU9rguBw4FZBeANeZx5aNnhz+IXC61PZq7ikYqCqDNIp6itcMJ/UI5bHJNCNd0pBoAkbBWQdo+3K0fh9"
+        "v/idR07l0olf99gMKCqC9j6AecmruuI7lESXmuQLvSl03ozeX8sI55oFRaAqAXADxNQvSHo6m3nZj3wfb+GiXlsQKf/mSQxtrLHRnSQVdePMU3"
+        "hHj3XkUM6clglZY7AqDOXHHzN3ObfjNiNz0jIAQsZ3D3JGI8LhHw7TcfENz2drX2731tlyohNzsmYM0N9SaAQ06JGBoJ75pICVO/k6DGwe7IeV"
+        "QIPsf6s4Ev1aKl6w9f18SjMIUzhFh13xON+dEzR3+Y3qlyejMEjAJu/lY20doPL99MWK4n/UMB+Smsx0sQRLsyhr77Lr3eCkCcLPDoYDbRshUQ"
+        "VEkCOt4HDqQi47Vj6sX/E85zO9IPAaLAkTxOVV3TXq008RwN4f8Uzk9uyI2ePvrj5OF6PVmt/PgWEJaKO57Tnsmmt/5TiQ2+r1gT24oITBUxHt"
+        "eCufu/ALDCGvZy5fCebb9X6g6pqFs523AGdodj6Z0TFfdDImqwWic2ZozmnzHTr7fZFRYAXwNYbc2X2DnU1foe+H7gtEQ0G/VJJtHyciUWjbKd"
+        "xtiFs0m8s8I3qrtBvLL8E7H1RIFLvrxc9ld3cxYuoeTngfZ9ompwk3hFbWOm2eL4ASwF8AugnhvqipwGwzAMwzAMwzAMwzAMwzAMwzCM8/wLYr"
+        "NsDAZbWOwAAAAASUVORK5CYII="
+    ),
+}
+_ix_assets_cache: Dict[str, bytes] = {}
+
+
+def _ix_asset(nombre: str) -> Optional[bytes]:
+    if nombre not in _ix_assets_cache:
+        b64 = _INNOVA_ASSETS_B64.get(nombre)
+        _ix_assets_cache[nombre] = base64.b64decode(b64) if b64 else b""
+    return _ix_assets_cache[nombre] or None
+
+
+def _ix_num(v: Optional[float], dec: int = 1) -> str:
+    return "" if v is None else f"{v:.{dec}f}"
+
+
+def _ix_signed(v: Optional[float]) -> str:
+    if v is None:
+        return ""
+    return ("+" if v > 0 else "−" if v < 0 else "") + f"{abs(v):.1f}"
+
+
+def _ix_corta(txt: str, n: int) -> str:
+    txt = " ".join(str(txt or "").split())
+    return txt if len(txt) <= n else txt[: n - 1].rstrip() + "…"
+
+
+def _ix_fecha_iso(v) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(v)[:10]) if v else None
+    except ValueError:
+        return None
+
+
+def _ix_dm(d: Optional[date]) -> str:
+    return d.strftime("%d/%m") if d else ""
+
+
+# ---------- Datos de Dirac -------------------------------------------------
+def _ix_prog_frente_lineal(f: dict, corte: date) -> Optional[float]:
+    """% programado de un frente repartiendo linealmente cada concepto entre sus fechas
+    (respaldo cuando Dirac no manda el avance programado del frente)."""
+    num = den = Decimal("0")
+    for k in f.get("conceptos") or []:
+        if k.get("cancelado"):
+            continue
+        imp = _dd(k.get("cantidad")) * _dd(k.get("pu"))
+        ini, fin = _ix_fecha_iso(k.get("fecha_inicio")), _ix_fecha_iso(k.get("fecha_fin"))
+        if imp <= 0 or not ini or not fin:
+            continue
+        den += imp
+        if corte >= fin:
+            frac = Decimal("1")
+        elif corte < ini:
+            frac = Decimal("0")
+        else:
+            frac = Decimal((corte - ini).days + 1) / Decimal(max((fin - ini).days + 1, 1))
+        num += imp * frac
+    return float(num / den * 100) if den > 0 else None
+
+
+def _innova_dirac(data: dict, corte: date, ini: date, fin: date) -> dict:
+    """Todo lo del informe que sale de Dirac (función pura). Los valores que Dirac no trae
+    quedan en None / listas vacías para que el informe muestre el "[__]" de la plantilla."""
+    cien = Decimal("100")
+    tot = data.get("totales") or {}
+    total = _dd(tot.get("importe"))
+    out: dict = {"fisico": None, "programado": None, "financiero": None, "estimado": None,
+                 "frentes": [], "realizadas": [], "programadas": [], "curva": None, "hitos": [],
+                 "atrasados": 0, "alertas": [], "contrato": data.get("contrato") or {}}
+    plan_mes = _dirac_planeado_por_mes(data)
+    ganado_reg = _dirac_ganado_registros(data)
+    ev_acum = sum((imp for f, imp in ganado_reg if f <= corte.isoformat()), start=Decimal("0"))
+    if total > 0:
+        pv = _dirac_pv_ventana(plan_mes, date(2000, 1, 1), corte)
+        if plan_mes:
+            out["programado"] = float(min(pv / total * cien, cien))
+        pf = tot.get("porcentaje_avance_fisico")
+        if pf is not None:
+            out["fisico"] = float(_dd(pf))
+        elif ganado_reg:
+            out["fisico"] = float(min(ev_acum / total * cien, cien))
+        elif tot.get("importe_ejecutado") is not None:
+            out["fisico"] = float(_dd(tot.get("importe_ejecutado")) / total * cien)
+    ests = [e for e in (data.get("estimaciones") or []) if _ix_fecha_iso(e.get("fecha_fin")) is None
+            or _ix_fecha_iso(e.get("fecha_fin")) <= corte]
+    est_total = sum((_dd(e.get("importe")) for e in ests), start=Decimal("0"))
+    if ests:
+        out["estimado"] = float(est_total)
+    pfin = tot.get("porcentaje_avance_financiero")
+    if pfin is not None:
+        out["financiero"] = float(_dd(pfin))
+    elif total > 0 and ests:
+        out["financiero"] = float(est_total / total * cien)
+
+    # --- Frentes: real vs programado al corte ---
+    for f in data.get("frentes") or []:
+        t = f.get("totales") or {}
+        f_total = _dd(t.get("importe"))
+        real = t.get("porcentaje_avance_fisico")
+        if real is not None:
+            real = float(_dd(real))
+        elif f_total > 0 and t.get("importe_ejecutado") is not None:
+            real = float(_dd(t.get("importe_ejecutado")) / f_total * cien)
+        prog = None
+        pts = [p for p in (f.get("avance_programado") or []) if p.get("fecha")]
+        if pts and f_total > 0:
+            prog = float(min(sum((_dd(p.get("importe")) for p in pts if str(p["fecha"])[:10] <= corte.isoformat()),
+                                 start=Decimal("0")) / f_total * cien, cien))
+        if prog is None:
+            prog = _ix_prog_frente_lineal(f, corte)
+        nombre = str(f.get("descripcion") or f.get("frente") or "").strip()
+        if nombre:
+            out["frentes"].append({"nombre": nombre, "real": real, "prog": prog})
+
+    # --- Actividades realizadas / programadas por frente, hitos ---
+    sig_ini = fin + timedelta(days=1)
+    sig_fin = (date(sig_ini.year + (sig_ini.month == 12), sig_ini.month % 12 + 1, 1) - timedelta(days=1))
+    for f in data.get("frentes") or []:
+        nombre = str(f.get("descripcion") or f.get("frente") or "").strip() or "Frente"
+        hechas: List[str] = []
+        proximas: List[str] = []
+        fin_prog: Optional[date] = None
+        ultimo_reg: Optional[date] = None
+        for k in f.get("conceptos") or []:
+            if k.get("cancelado"):
+                continue
+            desc = str(k.get("descripcion") or k.get("concepto") or k.get("inciso") or "").strip()
+            regs = (k.get("avance_fisico") or {}).get("registros") or []
+            fechas_reg = [_ix_fecha_iso(r.get("fecha_hora")) for r in regs if r.get("cantidad_confirmada") is not None]
+            fechas_reg = [d for d in fechas_reg if d]
+            if fechas_reg:
+                ultimo_reg = max(ultimo_reg, max(fechas_reg)) if ultimo_reg else max(fechas_reg)
+            if any(ini <= d <= fin for d in fechas_reg) and desc:
+                hechas.append(desc)
+            c_ini, c_fin = _ix_fecha_iso(k.get("fecha_inicio")), _ix_fecha_iso(k.get("fecha_fin"))
+            if c_fin:
+                fin_prog = max(fin_prog, c_fin) if fin_prog else c_fin
+            ee = k.get("estado_ejecucion") or {}
+            if desc and ee.get("estatus") != "terminado" and c_ini and c_fin and c_ini <= sig_fin and c_fin >= sig_ini:
+                proximas.append(desc)
+            if int(ee.get("dias_atraso") or 0) > 0:
+                out["atrasados"] += 1
+
+        def _resumen(lista: List[str]) -> str:
+            uniq = list(dict.fromkeys(lista))
+            txt = "; ".join(_ix_corta(u, 70) for u in uniq[:2])
+            return txt + (f" (+{len(uniq) - 2} más)" if len(uniq) > 2 else "")
+
+        if hechas:
+            out["realizadas"].append((nombre, _resumen(hechas)))
+        if proximas:
+            out["programadas"].append((nombre, _resumen(proximas)))
+        t = f.get("totales") or {}
+        real = t.get("porcentaje_avance_fisico")
+        real = float(_dd(real)) if real is not None else None
+        if fin_prog:
+            if real is not None and real >= 99.9:
+                estatus = "Concluido"
+            elif (real or 0) > 0 or ultimo_reg:
+                estatus = "En proceso"
+            else:
+                estatus = "Programado"
+            out["hitos"].append({
+                "hito": nombre, "estatus": estatus, "programado": fin_prog.isoformat(),
+                "real": ultimo_reg.isoformat() if estatus == "Concluido" and ultimo_reg else "", "condicion": "",
+            })
+    out["hitos"].sort(key=lambda h: h["programado"])
+
+    # --- Curva S (acumulado mensual, % del contrato) ---
+    if total > 0 and (plan_mes or ganado_reg):
+        real_mes: Dict[str, Decimal] = {}
+        for f_, imp in ganado_reg:
+            real_mes[f_[:7]] = real_mes.get(f_[:7], Decimal("0")) + imp
+        meses = sorted(set(plan_mes) | {m for m in real_mes if m <= corte.isoformat()[:7]})
+        if meses:
+            ac_p = ac_r = Decimal("0")
+            prog_pts: List[float] = [0.0]
+            real_pts: List[Optional[float]] = [0.0]
+            corte_mes = corte.isoformat()[:7]
+            idx_corte = 0
+            for i, m in enumerate(meses, start=1):
+                ac_p += plan_mes.get(m, Decimal("0"))
+                ac_r += real_mes.get(m, Decimal("0"))
+                prog_pts.append(float(min(ac_p / total * cien, cien)) if plan_mes else None)
+                if m <= corte_mes:
+                    real_pts.append(float(min(ac_r / total * cien, cien)))
+                    idx_corte = i
+                else:
+                    real_pts.append(None)
+            out["curva"] = {"prog": prog_pts, "real": real_pts, "corte": idx_corte}
+    try:
+        out["alertas"] = _dirac_alertas(data, corte).get("alertas") or []
+    except Exception:
+        log.exception("[innova] alertas de Dirac")
+    return out
+
+
+# ---------- Primitivas de dibujo (python-pptx) -----------------------------
+def _ix_rgb(hexa: str):
+    from pptx.dml.color import RGBColor
+    return RGBColor.from_string(hexa)
+
+
+def _ix_sin_estilo(shape) -> None:
+    """Quita la referencia a estilos del tema (sombras / contornos por defecto)."""
+    from pptx.oxml.ns import qn
+    el = shape._element
+    st = el.find(qn("p:style"))
+    if st is not None:
+        el.remove(st)
+
+
+def _ix_alpha(shape, alpha_pct: int) -> None:
+    """Transparencia (0-100 % de opacidad) del relleno sólido de una forma."""
+    from lxml import etree
+    ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    for clr in shape._element.spPr.iter(f"{{{ns}}}srgbClr"):
+        for old in clr.findall(f"{{{ns}}}alpha"):
+            clr.remove(old)
+        etree.SubElement(clr, f"{{{ns}}}alpha", val=str(alpha_pct * 1000))
+        break
+
+
+def _ix_rect(slide, x, y, w, h, fill=None, line=None, radio=None, line_w=6350, oval=False, alpha=None):
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Emu
+    tipo = MSO_SHAPE.OVAL if oval else (MSO_SHAPE.ROUNDED_RECTANGLE if radio else MSO_SHAPE.RECTANGLE)
+    sh = slide.shapes.add_shape(tipo, Emu(int(x)), Emu(int(y)), Emu(max(int(w), 1)), Emu(max(int(h), 1)))
+    _ix_sin_estilo(sh)
+    if radio and not oval:
+        sh.adjustments[0] = min(radio, 0.5)
+    if fill:
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = _ix_rgb(fill)
+        if alpha is not None:
+            _ix_alpha(sh, alpha)
+    else:
+        sh.fill.background()
+    if line:
+        sh.line.color.rgb = _ix_rgb(line)
+        sh.line.width = Emu(line_w)
+    else:
+        sh.line.fill.background()
+    return sh
+
+
+def _ix_text(slide, x, y, w, h, texto, size=12, color=None, bold=False, font=None, spc=None, align="l",
+             anchor="t", interlineado=1.4):
+    """Cuadro de texto sin márgenes. `texto`: str (con \\n) o lista de párrafos; un párrafo puede
+    ser una lista de (texto, {"bold": bool, "color": hex}) para mezclar estilos."""
+    from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+    from pptx.util import Emu, Pt
+    tb = slide.shapes.add_textbox(Emu(int(x)), Emu(int(y)), Emu(max(int(w), 1)), Emu(max(int(h), 1)))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    tf.margin_left = tf.margin_right = tf.margin_top = tf.margin_bottom = 0
+    tf.vertical_anchor = {"t": MSO_ANCHOR.TOP, "m": MSO_ANCHOR.MIDDLE, "b": MSO_ANCHOR.BOTTOM}[anchor]
+    parrafos = texto if isinstance(texto, list) else str(texto).split("\n")
+    for i, par in enumerate(parrafos):
+        p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+        p.alignment = {"l": PP_ALIGN.LEFT, "c": PP_ALIGN.CENTER, "r": PP_ALIGN.RIGHT}[align]
+        p.line_spacing = Pt(round(size * interlineado, 1))
+        runs = par if isinstance(par, list) else [(par, {})]
+        for txt, est in runs:
+            r = p.add_run()
+            r.text = str(txt)
+            r.font.size = Pt(size)
+            r.font.bold = bool(est.get("bold", bold))
+            r.font.name = font or _IX_FUENTE_INTER
+            r.font.color.rgb = _ix_rgb(est.get("color") or color or _IX["ink"])
+            if spc is not None:
+                r._r.get_or_add_rPr().set("spc", str(spc))
+    return tb
+
+
+def _ix_pic(slide, nombre_o_bytes, x, y, w=None, h=None):
+    from pptx.util import Emu
+    raw = _ix_asset(nombre_o_bytes) if isinstance(nombre_o_bytes, str) else nombre_o_bytes
+    if not raw:
+        return None
+    return slide.shapes.add_picture(io.BytesIO(raw), Emu(int(x)), Emu(int(y)),
+                                    Emu(int(w)) if w else None, Emu(int(h)) if h else None)
+
+
+def _ix_pic_caja(slide, raw: Optional[bytes], x, y, w, h):
+    """Logo dentro de una caja respetando su proporción (centrado)."""
+    if not raw:
+        return
+    try:
+        from PIL import Image
+        iw, ih = Image.open(io.BytesIO(raw)).size
+    except Exception:
+        return
+    esc = min(w / iw, h / ih)
+    pw, ph = iw * esc, ih * esc
+    _ix_pic(slide, raw, x + (w - pw) / 2, y + (h - ph) / 2, pw, ph)
+
+
+def _ix_foto_cover(raw: bytes, w_emu: int, h_emu: int, max_px: int = 1400) -> Optional[bytes]:
+    """Foto recortada para llenar la caja (como `object-fit: cover`), en JPEG."""
+    try:
+        from PIL import Image, ImageOps
+        im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+        ar = w_emu / h_emu
+        if im.width / im.height > ar:
+            nw = int(im.height * ar)
+            x0 = (im.width - nw) // 2
+            im = im.crop((x0, 0, x0 + nw, im.height))
+        else:
+            nh = int(im.width / ar)
+            y0 = (im.height - nh) // 2
+            im = im.crop((0, y0, im.width, y0 + nh))
+        if im.width > max_px:
+            im = im.resize((max_px, int(max_px / ar)), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=82, optimize=True)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
+def _ix_degradado(slide, c1: str, c2: str, ang: int = 90) -> None:
+    fill = slide.background.fill
+    fill.gradient()
+    fill.gradient_angle = ang
+    fill.gradient_stops[0].color.rgb = _ix_rgb(c1)
+    fill.gradient_stops[1].color.rgb = _ix_rgb(c2)
+
+
+def _ix_tabla(slide, x, y, anchos: List[int], encabezados: List[str], filas: List[List[str]], alto_fila=530000,
+              alto_enc=560000, size=12) -> None:
+    """Tabla con el estilo de la plantilla: encabezado navy, filas alternadas y borde fino."""
+    from lxml import etree
+    from pptx.enum.text import MSO_ANCHOR
+    from pptx.util import Emu, Pt
+    ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    n = len(filas) + 1
+    gf = slide.shapes.add_table(n, len(anchos), Emu(int(x)), Emu(int(y)), Emu(sum(anchos)), Emu(alto_enc + alto_fila * len(filas)))
+    tbl = gf.table
+    # sin estilo de tabla del tema: todo se pinta aquí
+    tblPr = tbl._tbl.tblPr
+    for atr in ("firstRow", "bandRow"):
+        tblPr.set(atr, "0")
+    for st in tblPr.findall(f"{{{ns}}}tableStyleId"):
+        tblPr.remove(st)
+    for i, w in enumerate(anchos):
+        tbl.columns[i].width = Emu(w)
+    tbl.rows[0].height = Emu(alto_enc)
+    for r in range(1, n):
+        tbl.rows[r].height = Emu(alto_fila)
+    for r in range(n):
+        for c in range(len(anchos)):
+            cel = tbl.cell(r, c)
+            cel.margin_left = cel.margin_right = Emu(114300)
+            cel.margin_top = cel.margin_bottom = Emu(60000)
+            cel.vertical_anchor = MSO_ANCHOR.MIDDLE
+            txt = encabezados[c] if r == 0 else (filas[r - 1][c] if c < len(filas[r - 1]) else "")
+            tf = cel.text_frame
+            tf.word_wrap = True
+            p = tf.paragraphs[0]
+            run = p.add_run()
+            run.text = str(txt)
+            run.font.size = Pt(size)
+            run.font.name = _IX_FUENTE_INTER
+            run.font.bold = r == 0
+            run.font.color.rgb = _ix_rgb(_IX["bg"] if r == 0 else _IX["ink"])
+            cel.fill.solid()
+            cel.fill.fore_color.rgb = _ix_rgb(_IX["navy"] if r == 0 else (_IX["card"] if r % 2 else _IX["zebra"]))
+            tcPr = cel._tc.get_or_add_tcPr()
+            for pos, tag in enumerate(("lnL", "lnR", "lnT", "lnB")):
+                ln = etree.Element(f"{{{ns}}}{tag}", w="9525", cap="flat", cmpd="sng", algn="ctr")
+                sf = etree.SubElement(ln, f"{{{ns}}}solidFill")
+                etree.SubElement(sf, f"{{{ns}}}srgbClr", val=_IX["regla"] if r else _IX["navy"])
+                etree.SubElement(ln, f"{{{ns}}}prstDash", val="solid")
+                tcPr.insert(pos, ln)
+
+
+# ---------- Diapositivas ----------------------------------------------------
+class _IxDeck:
+    def __init__(self, ctx: dict):
+        from pptx import Presentation
+        from pptx.util import Emu
+        self.prs = Presentation()
+        self.prs.slide_width, self.prs.slide_height = Emu(_IX_W), Emu(_IX_H)
+        self.ctx = ctx
+        self.n = 0
+
+    def _nueva(self, fondo: str):
+        s = self.prs.slides.add_slide(self.prs.slide_layouts[6])
+        s.background.fill.solid()
+        s.background.fill.fore_color.rgb = _ix_rgb(fondo)
+        self.n += 1
+        return s
+
+    def _pie(self, s, oscuro=False):
+        c = self.ctx
+        _ix_text(s, _IX_MX, 6256040, 6200000, 238720, c["pie"], 12, _IX["claro"] if oscuro else _IX["muted"])
+        if not oscuro:
+            _ix_pic_caja(s, c.get("logo_cliente"), 10265073, 6223000, 596900, 279400)
+            _ix_rect(s, 11014373, 6261100, 6350, 203200, _IX["regla"])
+        _ix_text(s, 11173123, 6256040, 400000, 238720, f"{self.n:02d}", 12, _IX["bg"] if oscuro else _IX["ink"],
+                 True, _IX_FUENTE_SORA)
+
+    def _encabezado(self, s, seccion: str, eyebrow: str, titulo: str):
+        _ix_pic(s, "chevron", _IX_MX, 393700, 114300, 177800)
+        _ix_text(s, 1028700, 375940, 7600000, 238720, f"{self.ctx['nombre'].upper()} · {seccion}", 12, _IX["muted"], spc=150)
+        _ix_pic(s, "dirac_color", 9950450, 342900, 1428750, 279400)
+        _ix_text(s, _IX_MX, 812800, _IX_CW, 238720, eyebrow, 12, _IX["teal"], True, spc=200)
+        _ix_text(s, _IX_MX, 1102320, _IX_CW, 472430, titulo, 32, _IX["ink"], True, _IX_FUENTE_SORA, spc=-50, interlineado=1.1)
+
+    def _oscura_base(self, s):
+        _ix_degradado(s, _IX["navy"], _IX["navy2"], 135)
+
+    # 1 -------------------------------------------------------------------
+    def portada(self):
+        c = self.ctx
+        s = self._nueva(_IX["navy"])
+        self._oscura_base(s)
+        _ix_pic(s, "arte_portada", _IX_W - 4822000, 0, 4822000, _IX_H)
+        _ix_pic(s, "dirac_blanco", _IX_MX, 800000, 2200000, 432000)
+        _ix_text(s, _IX_MX, 2123529, 6540500, 274290, "INFORME DE SUPERVISIÓN DE OBRA", 14, _IX["acento"], True, spc=300)
+        lineas, tam = _ix_titulo_lineas(c["nombre"])
+        _ix_text(s, _IX_MX, 2524820, 6700000, 1518841, lineas, tam, _IX["bg"], True, _IX_FUENTE_SORA, spc=-100,
+                 interlineado=1.05)
+        _ix_text(s, _IX_MX, 4170660, 6540500, 309860, c["ubicacion"] or INNOVA_PH, 16, _IX["claro"], interlineado=1.4)
+        _ix_rect(s, _IX_MX, 5359400, 1327150, 685800, _IX["bg"], radio=0.12963)
+        _ix_pic_caja(s, c.get("logo_cliente"), _IX_MX + 90000, 5359400 + 70000, 1327150 - 180000, 685800 - 140000)
+        for x, rot, val in ((2495550, "INFORME", c["informe_txt"]), (3629670, "PERIODO", c["mes_txt"]),
+                            (5079405, "CORTE", c["corte_txt"])):
+            _ix_text(s, x, 5443240, 1500000, 238720, rot, 12, _IX["acento"], spc=100)
+            _ix_text(s, x, 5694660, 1800000, 292100, val, 15, _IX["bg"], font=_IX_FUENTE_SORA)
+
+    # 2 -------------------------------------------------------------------
+    def ficha(self):
+        c = self.ctx
+        s = self._nueva(_IX["bg"])
+        self._encabezado(s, "FICHA", "DATOS GENERALES", "Ficha del proyecto")
+        xs = (812800, 4267200)
+        for i, (rot, val) in enumerate(c["ficha"]):
+            x, fila = xs[i % 2], i // 2
+            y = 1809700 + fila * 1000000
+            _ix_rect(s, x, y, 3149600, 12700, _IX["regla"])
+            _ix_text(s, x, y + 133350, 3244088, 238720, rot, 12, _IX["muted"], spc=100)
+            _ix_text(s, x, y + 397471, 3244088, 501650, val, 15, _IX["ink"], font=_IX_FUENTE_SORA, interlineado=1.25)
+        _ix_rect(s, 7823200, 1803350, 3556000, 3937000, _IX["ph"], radio=0.02857)
+        if c.get("foto_ficha"):
+            jpg = _ix_foto_cover(c["foto_ficha"], 3556000, 3937000)
+            if jpg:
+                _ix_pic(s, jpg, 7823200, 1803350, 3556000, 3937000)
+        self._pie(s)
+
+    # 3 -------------------------------------------------------------------
+    def resumen(self):
+        c = self.ctx
+        r = c["resumen"]
+        s = self._nueva(_IX["bg"])
+        self._encabezado(s, "RESUMEN", "ESTATUS AL CORTE", "Resumen ejecutivo")
+        tarjetas = [
+            (815975, "AVANCE FÍSICO", r["fisico_txt"], f"Programado: {r['programado_txt']}"),
+            (3508375, "AVANCE FINANCIERO", r["financiero_txt"], f"Estimado: {r['estimado_txt']}"),
+            (6200775, "DESVIACIÓN", r["desviacion_txt"], "puntos vs. programa"),
+        ]
+        for x, rot, valor, nota in tarjetas:
+            _ix_rect(s, x, 1806525, 2482850, 1718221, _IX["card"], _IX["borde"], 0.05728)
+            _ix_text(s, x + 231775, 2038300, 2079879, 238720, rot, 12, _IX["muted"], spc=100)
+            _ix_text(s, x + 231775, 2302421, 2079879, 612130, valor, 44 if len(valor) <= 7 else 34, _IX["ink"], True,
+                     _IX_FUENTE_SORA, spc=-100, interlineado=1.05)
+            _ix_text(s, x + 231775, 2939951, 2079879, 400000, nota, 12, _IX["soft"], interlineado=1.35)
+        _ix_rect(s, 8893175, 1806525, 2482850, 1718221, _IX["card"], _IX["borde"], 0.05728)
+        _ix_text(s, 9124950, 2038300, 2079879, 238720, "ESTATUS GENERAL", 12, _IX["muted"], spc=100)
+        if r["estatus"]:
+            _ix_rect(s, 9124950, 2353221, 2019300, 426690, _IX_SEM_COLOR[r["estatus"]], radio=0.5)
+            _ix_text(s, 9124950, 2353221, 2019300, 426690, SEMAFORO_ETIQUETA[r["estatus"]], 14, _IX["card"], True,
+                     spc=100, align="c", anchor="m")
+        else:
+            _ix_rect(s, 9124950, 2353221, 2019300, 426690, _IX["pista"], radio=0.5)
+            _ix_text(s, 9124950, 2353221, 2019300, 426690, "POR DEFINIR", 14, _IX["soft"], True, spc=100, align="c", anchor="m")
+        _ix_text(s, 9124950, 2881511, 2079879, 436860, "Verde: en tiempo · Ámbar: atención · Rojo: crítico", 12,
+                 _IX["soft"], interlineado=1.35)
+        _ix_rect(s, 812800, 3781921, 10566400, 1889621, _IX["navy"], radio=0.05377)
+        _ix_text(s, 1117600, 4061321, 10255504, 238720, "MENSAJES CLAVE DEL PERIODO", 12, _IX["acento"], True, spc=200)
+        for i, msg in enumerate(r["mensajes"][:3]):
+            x = (1117600, 4555034, 7992517)[i]
+            _ix_text(s, x, 4427041, 3174289, 416520, f"{i + 1:02d}", 22, _IX["acento"], True, _IX_FUENTE_SORA)
+            _ix_text(s, x, 4894362, 3174289, 700000, _ix_corta(msg, 150), 14, _IX["bg"], interlineado=1.4)
+        self._pie(s)
+
+    # portada de sección ----------------------------------------------------
+    def seccion(self, numero: str, titulo: str, subtitulo: str):
+        s = self._nueva(_IX["navy"])
+        _ix_pic(s, "arte_seccion", 8890000, 0, 3302000, _IX_H)
+        _ix_pic(s, "dirac_blanco", _IX_MX, 360000, 1428750, 280000)
+        _ix_text(s, _IX_MX, 3480000, 7600000, 760000, titulo, 44, _IX["bg"], True, _IX_FUENTE_SORA, spc=-50, interlineado=1.1)
+        _ix_text(s, _IX_MX, 4300000, 7400000, 600000, subtitulo, 16, _IX["claro"], interlineado=1.4)
+        self._pie(s, oscuro=True)
+
+    # 5 -------------------------------------------------------------------
+    def actividades(self):
+        from pptx.util import Emu
+        c = self.ctx
+        s = self._nueva(_IX["bg"])
+        self._encabezado(s, "AVANCE DE OBRA", "01 · AVANCE DE OBRA", "Actividades del periodo")
+        listas = [("Realizadas en el periodo", "ic_check_circulo", c["actividades"]["realizadas"], 815975),
+                  ("Programadas para el siguiente periodo", "ic_reloj", c["actividades"]["programadas"], 6200775)]
+        ancho_txt = 4656201
+        alto_max = 6100000 - 1806525
+        filas_por_lista = []
+        for _, _, items, _ in listas:
+            h = 0
+            for rot, txt in items[:8]:
+                h += _pptx_texto_lineas(f"{rot} — {txt}", ancho_txt, 14) * 14 * 1.5 * 12700 + 60000
+            filas_por_lista.append(h)
+        alto = int(min(max(2358330, max(filas_por_lista) + 1000000), alto_max))
+        for (titulo, icono, items, x), _h in zip(listas, filas_por_lista):
+            _ix_rect(s, x, 1806525, 5175250, alto, _IX["card"], _IX["borde"], 0.025)
+            _ix_pic(s, icono, x + 295275, 2156000, 190000, 200000)
+            _ix_text(s, x + 638175, 2000000, 4337000, 520000, titulo, 16, _IX["ink"], True, _IX_FUENTE_SORA, anchor="m",
+                     interlineado=1.2)
+            y = 2700000
+            for rot, txt in items[:8]:
+                par = [[("•  ", {}), (rot, {"bold": True}), (f" — {txt}", {})]]
+                n_lin = _pptx_texto_lineas(f"•  {rot} — {txt}", ancho_txt, 14)
+                h = int(n_lin * 14 * 1.5 * 12700) + 60000
+                if y + h > 1806525 + alto - 150000:
+                    break
+                _ix_text(s, x + 367157, y, ancho_txt, h, par, 14, _IX["soft"], interlineado=1.5)
+                y += h
+            if not items:
+                _ix_text(s, x + 367157, y, ancho_txt, 400000, f"• {INNOVA_PH}", 14, _IX["muted"])
+        self._pie(s)
+
+    # 6 -------------------------------------------------------------------
+    def avance_frentes(self):
+        c = self.ctx
+        filas = c["frentes"] or [{"nombre": n, "real": None, "prog": None} for n in
+                                 ("Preliminares y terracerías", "Cimentación", "Estructura", "Albañilería",
+                                  "Instalaciones", "Acabados", "Obra exterior")]
+        por_pag = 8
+        for pag in range(0, len(filas), por_pag):
+            grupo = filas[pag: pag + por_pag]
+            s = self._nueva(_IX["bg"])
+            self._encabezado(s, "AVANCE DE OBRA", "01 · AVANCE DE OBRA", "Avance por frente de obra")
+            _ix_rect(s, 812800, 1846511, 254000, 127000, _IX["prog"], radio=0.2)
+            _ix_text(s, 1270000, 1803350, 1100000, 238720, "Programado", 12, _IX["soft"])
+            _ix_rect(s, 2356941, 1871911, 254000, 76200, _IX["ink"], radio=0.25)
+            _ix_text(s, 2814141, 1803350, 800000, 238720, "Real", 12, _IX["soft"])
+            _ix_text(s, 6359426, 1803350, 5020000, 238720,
+                     "Real / Programado al corte" + (f" · {pag // por_pag + 1}/{-(-len(filas) // por_pag)}" if len(filas) > por_pag else ""),
+                     12, _IX["muted"], align="r")
+            for i, f in enumerate(grupo):
+                y = 2270671 + i * 413990
+                _ix_text(s, 812800, y, 2747010, 274290, _ix_corta(f["nombre"], 34), 14, _IX["ink"])
+                _ix_rect(s, 3683000, y + 10120, 6096000, 228600, _IX["pista"], radio=0.16667)
+                if f["prog"] is not None:
+                    _ix_rect(s, 3683000, y + 10120, max(6096000 * min(f["prog"], 100) / 100, 6350), 228600, _IX["prog"], radio=0.16667)
+                if f["real"] is not None:
+                    _ix_rect(s, 3683000, y + 73620, max(6096000 * min(f["real"], 100) / 100, 6350), 101600, _IX["ink"], radio=0.25)
+                real = _ix_num(f["real"]) or INNOVA_PH
+                prog = _ix_num(f["prog"]) or INNOVA_PH
+                _ix_text(s, 9931400, y, 1447800, 274290, f"{real}% / {prog}%", 14, _IX["soft"], align="r")
+            self._pie(s)
+
+    # 7 -------------------------------------------------------------------
+    def curva_s(self):
+        from pptx.enum.dml import MSO_LINE
+        from pptx.util import Emu, Pt
+        c = self.ctx
+        cu = c["curva"]
+        s = self._nueva(_IX["bg"])
+        self._encabezado(s, "AVANCE DE OBRA", "01 · AVANCE DE OBRA", "Curva S de avance físico")
+        # leyenda
+        ley = _ix_rect(s, 812800, 1906935, 304800, 12700, _IX["prog"])
+        _ix_text(s, 1244600, 1800275, 1100000, 238720, "Programado", 12, _IX["soft"])
+        _ix_rect(s, 2255341, 1887885, 304800, 38100, _IX["ink"], radio=0.5)
+        _ix_text(s, 2687141, 1800275, 600000, 238720, "Real", 12, _IX["soft"])
+        _ix_rect(s, 3122811, 1843435, 127000, 127000, _IX["acento"], oval=True)
+        _ix_text(s, 3376811, 1800275, 1700000, 238720, "Corte del periodo", 12, _IX["soft"])
+        if not cu:
+            _ix_text(s, 7141605, 1800275, 1702794, 238720, "Sin datos de Dirac", 12, _IX["muted"], align="r")
+        px0, px1, py0, py1 = 1500000, 8420100, 2285355, 5374035
+        for i, etq in enumerate(("100%", "75%", "50%", "25%", "0%")):
+            yy = 2165995 + i * 772170
+            _ix_text(s, 762000, yy, 508000, 238720, etq, 12, _IX["muted"], align="r")
+            _ix_rect(s, 1371600, yy + 119360, 7239000, 9525, _IX["regla"])
+        n_pts = len(cu["prog"]) if cu else 11
+        etiquetas = ["Inicio"] + [f"M{i}" for i in range(1, n_pts)]
+        paso_etq = 1 if n_pts <= 13 else 2 if n_pts <= 25 else 3
+        xs = [px0 + i * (px1 - px0) / max(n_pts - 1, 1) for i in range(n_pts)]
+        for i, etq in enumerate(etiquetas):
+            if i % paso_etq == 0 or i == n_pts - 1:
+                _ix_text(s, xs[i] - 342900, 5544195, 685800, 238720, etq, 12, _IX["muted"], align="c")
+
+        def y_de(v: float) -> float:
+            return py1 - (py1 - py0) * max(min(v, 100.0), 0.0) / 100.0
+
+        def polilinea(pts, color, ancho_pt, dash=None):
+            if len(pts) < 2:
+                return None
+            fb = s.shapes.build_freeform(int(pts[0][0]), int(pts[0][1]))
+            fb.add_line_segments([(int(a), int(b)) for a, b in pts[1:]], close=False)
+            sh = fb.convert_to_shape()
+            _ix_sin_estilo(sh)
+            sh.fill.background()
+            sh.line.color.rgb = _ix_rgb(color)
+            sh.line.width = Pt(ancho_pt)
+            if dash:
+                sh.line.dash_style = dash
+            return sh
+
+        r_real = _ix_num(None)
+        if cu:
+            prog_pts = [(xs[i], y_de(v)) for i, v in enumerate(cu["prog"]) if v is not None]
+            real_pts = [(xs[i], y_de(v)) for i, v in enumerate(cu["real"]) if v is not None]
+            if len(real_pts) >= 2:  # área bajo la curva real
+                fb = s.shapes.build_freeform(int(real_pts[0][0]), int(py1))
+                fb.add_line_segments([(int(a), int(b)) for a, b in real_pts] + [(int(real_pts[-1][0]), int(py1))], close=True)
+                area = fb.convert_to_shape()
+                _ix_sin_estilo(area)
+                area.fill.solid()
+                area.fill.fore_color.rgb = _ix_rgb(_IX["acento"])
+                _ix_alpha(area, 18)
+                area.line.fill.background()
+            polilinea(prog_pts, "94A3BC", 2.25, MSO_LINE.DASH)
+            polilinea(real_pts, _IX["ink"], 3)
+            ic = cu["corte"]
+            if ic is not None and ic < len(cu["real"]) and cu["real"][ic] is not None:
+                xc, yc = xs[ic], y_de(cu["real"][ic])
+                _ix_rect(s, xc, py0, 9525, py1 - py0, _IX["acento"], alpha=70)
+                _ix_rect(s, xc - 63500, yc - 63500, 127000, 127000, _IX["acento"], oval=True)
+        # panel
+        _ix_rect(s, 8915400, 1800275, 2286000, 4041725, _IX["navy"], radio=0.05)
+        for i, (rot, val) in enumerate((("REAL ACUMULADO", c["curva_real_txt"]), ("PROGRAMADO", c["curva_prog_txt"]),
+                                        ("DESVIACIÓN", c["curva_desv_txt"]))):
+            y = 2079675 + i * 1057076
+            _ix_text(s, 9194800, y, 1779016, 237480, rot, 12, _IX["acento"], spc=100)
+            _ix_text(s, 9194800, y + 237480, 1779016, 590996, val, 36, _IX["bg"], True, _IX_FUENTE_SORA, spc=-50,
+                     interlineado=1.05)
+        self._pie(s)
+
+    # 8 y 9 ---------------------------------------------------------------
+    def foto_destacada(self, f: dict):
+        s = self._nueva(_IX["navy"])
+        _ix_degradado(s, "2A3A55", _IX["navy"], 90)
+        jpg = _ix_foto_cover(f["bytes"], _IX_W, _IX_H, 1920) if f.get("bytes") else None
+        if jpg:
+            _ix_pic(s, jpg, 0, 0, _IX_W, _IX_H)
+            from lxml import etree
+            ns = "http://schemas.openxmlformats.org/drawingml/2006/main"
+            vel = _ix_rect(s, 0, 3300000, _IX_W, _IX_H - 3300000, _IX["navy"])
+            sp = vel._element.spPr
+            for t in ("solidFill",):
+                for old in sp.findall(f"{{{ns}}}{t}"):
+                    sp.remove(old)
+            grad = etree.fromstring(
+                f'<a:gradFill xmlns:a="{ns}" rotWithShape="1"><a:gsLst>'
+                f'<a:gs pos="0"><a:srgbClr val="{_IX["navy"]}"><a:alpha val="0"/></a:srgbClr></a:gs>'
+                f'<a:gs pos="100000"><a:srgbClr val="{_IX["navy"]}"><a:alpha val="93000"/></a:srgbClr></a:gs>'
+                f'</a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill>')
+            sp.insert(list(sp).index(sp.find(f"{{{ns}}}prstGeom")) + 1, grad)
+        _ix_pic(s, "dirac_blanco", 9950450, 342900, 1428750, 280000)
+        _ix_text(s, _IX_MX, 4742180, _IX_CW, 238720, "REGISTRO FOTOGRÁFICO", 12, _IX["acento"], True, spc=300)
+        _ix_text(s, _IX_MX, 5049520, _IX_CW, 560000, _ix_corta(f["titulo"], 80), 32, _IX["bg"], True, _IX_FUENTE_SORA,
+                 spc=-50, interlineado=1.1)
+        _ix_text(s, _IX_MX, 5654040, _IX_CW, 300000,
+                 f"Frente: {f['frente'] or INNOVA_PH} · Fecha: {f['fecha'] or INNOVA_PH} · Ubicación: {f['ubicacion'] or INNOVA_PH}",
+                 14, _IX["claro"])
+        self._pie(s, oscuro=True)
+
+    def fotos_grid(self, fotos: List[Optional[dict]]):
+        s = self._nueva(_IX["bg"])
+        self._encabezado(s, "AVANCE DE OBRA", "01 · AVANCE DE OBRA", "Registro fotográfico del periodo")
+        cajas = [(812800, 1803350, 6350000, 3962400, 0.02564), (7366000, 1803350, 4013200, 1879600, 0.05405),
+                 (7366000, 3886150, 4013200, 1879600, 0.05405)]
+        for i, (x, y, w, h, rad) in enumerate(cajas):
+            f = fotos[i] if i < len(fotos) else None
+            _ix_rect(s, x, y, w, h, _IX["ph"], radio=rad)
+            if f and f.get("bytes"):
+                jpg = _ix_foto_cover(f["bytes"], w, h)
+                if jpg:
+                    _ix_pic(s, jpg, x, y, w, h)
+            pie = (f"Foto {f['n']} · {_ix_corta(f['frente'], 28) or INNOVA_PH} · {f['dm'] or INNOVA_PH}" if f
+                   else f"Foto {i + 1} · [Frente] · [dd/mm]")
+            _ix_rect(s, x + 152400, y + h - 517000, w - 304800, 365720, _IX["ink"], radio=0.1, alpha=92)
+            _ix_text(s, x + 266700, y + h - 517000, w - 533400, 365720, pie, 12, _IX["bg"], anchor="m")
+        self._pie(s)
+
+    # 11 ------------------------------------------------------------------
+    def ensayes(self):
+        c = self.ctx["ensayes"]
+        filas = c["filas"]
+        anchos = [3060000, 1700000, 2100000, 1050000, 1350000, 1293700]
+        por_pag = 5
+        for pag in range(0, max(len(filas), 1), por_pag):
+            s = self._nueva(_IX["bg"])
+            self._encabezado(s, "CONTROL DE CALIDAD", "02 · CONTROL DE CALIDAD", "Ensayes de laboratorio del periodo")
+            _ix_tabla(s, 825500, 1701750, anchos, ["Ensaye", "Elemento", "Norma", "Muestras", "Resultado", "Dictamen"],
+                      filas[pag: pag + por_pag])
+            for x, valor, rot in ((812800, c["total_txt"], "ensayes en el periodo"),
+                                  (4436517, c["conformes_txt"], "resultados conformes"),
+                                  (8060283, c["no_conformes_txt"], "no conformes, con acción correctiva")):
+                _ix_rect(s, x, 5399881, 3318917, 9525, _IX["regla"])
+                _ix_text(s, x, 5533231, 651808, 416520, valor, 22, _IX["ink"], True, _IX_FUENTE_SORA)
+                _ix_text(s, x + 670000, 5660231, 2600000, 238720, rot, 12, _IX["soft"])
+            self._pie(s)
+
+    # 13 ------------------------------------------------------------------
+    def hitos(self):
+        c = self.ctx
+        hs = c["hitos"][:6]
+        s = self._nueva(_IX["bg"])
+        self._encabezado(s, "PROGRAMA", "03 · PROGRAMA Y ACUERDOS", "Programa e hitos")
+        n = len(hs)
+        paso = _IX_CW / n
+        centros = [_IX_MX + paso * (i + 0.5) for i in range(n)]
+        yn = 2067000
+        idx_proc = next((i for i, h in enumerate(hs) if h["estatus"] != "Concluido"), n)
+        if n > 1:
+            _ix_rect(s, centros[0], yn - 12700, centros[-1] - centros[0], 25400, _IX["nodo"])
+            fin_oscuro = centros[min(idx_proc, n - 1)] if idx_proc < n else centros[-1]
+            _ix_rect(s, centros[0], yn - 12700, fin_oscuro - centros[0], 25400, _IX["ink"])
+        for i, h in enumerate(hs):
+            cx = centros[i]
+            est = h["estatus"]
+            if est == "Concluido":
+                _ix_rect(s, cx - 114300, yn - 114300, 228600, 228600, _IX["ink"], oval=True)
+                pill, ptxt = _IX["ink"], _IX["bg"]
+            elif est == "En proceso":
+                _ix_rect(s, cx - 114300, yn - 114300, 228600, 228600, _IX["acento"], oval=True)
+                pill, ptxt = _IX["acento"], _IX["navy"]
+            else:
+                _ix_rect(s, cx - 114300, yn - 114300, 228600, 228600, _IX["bg"], _IX["nodo"], oval=True, line_w=25400)
+                pill, ptxt = _IX["pista"], _IX["soft"]
+            ancho_p = 1000000
+            _ix_rect(s, cx - ancho_p / 2, 2336000, ancho_p, 285000, pill, radio=0.5)
+            _ix_text(s, cx - ancho_p / 2, 2336000, ancho_p, 285000, est, 12, ptxt, True, align="c", anchor="m")
+            _ix_text(s, cx - paso / 2 + 100000, 2763000, paso - 200000, 640000, _ix_corta(h["hito"], 40), 16, _IX["ink"],
+                     True, _IX_FUENTE_SORA, align="c", interlineado=1.2)
+            prog = _fmt_dm(h.get("programado")) or "[dd/mm]"
+            real = _fmt_dm(h.get("real")) or "[dd/mm]"
+            _ix_text(s, cx - paso / 2 + 100000, 3380000, paso - 200000, 520000, f"Programado: {prog}\nReal: {real}", 12,
+                     _IX["soft"], align="c")
+        _ix_rect(s, 812800, 5029200, 10566400, 800000, _IX["navy"], radio=0.125)
+        _ix_pic(s, "ic_reloj2", 1117600, 5290000, 280000, 280000)
+        prox = c["proximo_hito"]
+        _ix_text(s, 1676400, 5029200, 9500000, 800000,
+                 [[("Próximo hito: ", {"bold": True}), (prox, {})]], 15, _IX["bg"], anchor="m")
+        self._pie(s)
+
+    # 14 ------------------------------------------------------------------
+    def riesgos_acuerdos(self):
+        c = self.ctx
+        ries, acue = c["riesgos"], c["acuerdos"]
+        por_pag = 7
+        pags = max(-(-len(ries) // por_pag), -(-len(acue) // por_pag), 1)
+        for pag in range(pags):
+            s = self._nueva(_IX["bg"])
+            self._encabezado(s, "ACUERDOS", "03 · PROGRAMA Y ACUERDOS", "Riesgos, pendientes y acuerdos")
+            _ix_pic(s, "ic_alerta", 812800, 1905000, 190000, 190000)
+            _ix_text(s, 1168400, 1803350, 4600000, 400000, "Riesgos y desviaciones", 18, _IX["ink"], True, _IX_FUENTE_SORA)
+            _ix_pic(s, "ic_check", 6290000, 1905000, 190000, 190000)
+            _ix_text(s, 6600000, 1803350, 4600000, 400000, "Acuerdos con el cliente", 18, _IX["ink"], True, _IX_FUENTE_SORA)
+            _ix_tabla(s, 825500, 2260600, [2300000, 800000, 2025000], ["Riesgo o desviación", "Nivel", "Acción propuesta"],
+                      ries[pag * por_pag:(pag + 1) * por_pag], alto_fila=470000, alto_enc=460000)
+            _ix_tabla(s, 6254000, 2260600, [2500000, 1500000, 1125000], ["Acuerdo o pendiente", "Responsable", "Fecha"],
+                      acue[pag * por_pag:(pag + 1) * por_pag], alto_fila=470000, alto_enc=460000)
+            self._pie(s)
+
+    # 15 ------------------------------------------------------------------
+    def cierre(self):
+        c = self.ctx
+        s = self._nueva(_IX["navy"])
+        self._oscura_base(s)
+        _ix_pic(s, "arte_portada", _IX_W - 4822000, 0, 4822000, _IX_H)
+        _ix_pic(s, "dirac_blanco", _IX_MX, 800000, 2200000, 432000)
+        _ix_text(s, _IX_MX, 2490000, 6540500, 900000, "Gracias", 56, _IX["bg"], True, _IX_FUENTE_SORA, spc=-100, interlineado=1.05)
+        _ix_text(s, _IX_MX, 3480000, 6700000, 800000,
+                 f"{c['servicio']}\n{c['nombre']} · {c['ubicacion'] or INNOVA_PH}", 16, _IX["claro"], interlineado=1.4)
+        _ix_rect(s, _IX_MX, 5300000, 1327150, 685800, _IX["bg"], radio=0.12963)
+        _ix_pic_caja(s, c.get("logo_cliente"), _IX_MX + 90000, 5300000 + 70000, 1327150 - 180000, 685800 - 140000)
+        _ix_text(s, 2495550, 5300000, 2400000, 480000, "RESIDENTE DE SUPERVISIÓN", 12, _IX["acento"], spc=100)
+        _ix_text(s, 2495550, 5780000, 2900000, 292100, c["residente"], 15, _IX["bg"], font=_IX_FUENTE_SORA)
+        _ix_text(s, 5300000, 5300000, 2400000, 240000, "CONTACTO", 12, _IX["acento"], spc=100)
+        _ix_text(s, 5300000, 5560000, 2400000, 500000, c["contacto"], 15, _IX["bg"], font=_IX_FUENTE_SORA, interlineado=1.3)
+
+
+def _fmt_dm(iso: Optional[str]) -> str:
+    d = _ix_fecha_iso(iso)
+    return d.strftime("%d/%m/%Y") if d else ""
+
+
+def _ix_titulo_lineas(nombre: str) -> Tuple[str, int]:
+    """Título de portada en 1-3 líneas (corte por palabras) y su tamaño de letra."""
+    for tam, por_linea in ((56, 15), (44, 19), (34, 25), (28, 30)):
+        lineas: List[str] = []
+        actual = ""
+        for pal in str(nombre or INNOVA_PH).split():
+            if actual and len(actual) + 1 + len(pal) > por_linea:
+                lineas.append(actual)
+                actual = pal
+            else:
+                actual = f"{actual} {pal}".strip()
+        lineas.append(actual)
+        if len(lineas) <= (2 if tam == 56 else 3):
+            return "\n".join(lineas), tam
+    return str(nombre), 28
+
+
+def _innova_construir_pptx(ctx: dict) -> bytes:
+    """PPTX completo a partir del contexto ya armado (función pura, sin base de datos)."""
+    d = _IxDeck(ctx)
+    d.portada()
+    d.ficha()
+    d.resumen()
+    d.seccion("01", "Avance de obra", "Actividades del periodo, avance por frente, curva S y registro fotográfico.")
+    d.actividades()
+    d.avance_frentes()
+    d.curva_s()
+    fotos = ctx.get("fotos") or []
+    if fotos:
+        d.foto_destacada(fotos[0])
+        resto = fotos[1:]
+        for i in range(0, max(len(resto), 1), 3):
+            d.fotos_grid(resto[i:i + 3])
+    else:
+        d.fotos_grid([])
+    d.seccion("02", "Control de calidad", "Ensayes de laboratorio, resultados y dictámenes del periodo.")
+    d.ensayes()
+    d.seccion("03", "Programa y acuerdos", "Hitos del programa, riesgos y acuerdos con el cliente.")
+    d.hitos()
+    d.riesgos_acuerdos()
+    d.cierre()
+    buf = io.BytesIO()
+    d.prs.save(buf)
+    return buf.getvalue()
+
+
+# ---------- Armado del contexto (Dirac + SynCo) ----------------------------
+INNOVA_SERVICIO_DEFECTO = "Supervisión técnica y control de calidad"
+# Campos (ids) de las plantillas de inicio Innova del Creador de módulos; un módulo del
+# proyecto que los tenga todos alimenta la diapositiva correspondiente.
+_IX_CAMPOS_MODULO = {
+    "hitos": ("hito", "programado"),
+    "riesgos": ("riesgo", "nivel"),
+    "acuerdos": ("acuerdo", "responsable"),
+    "ensayes": ("ensaye", "dictamen"),
+}
+_IX_ENSAYES_BASE = [
+    ["Resistencia a compresión del concreto", "[Zapatas / columnas]", "NMX-C-083-ONNCCE", "[__]", "[__] kg/cm²", "[Cumple]"],
+    ["Revenimiento del concreto fresco", "[Elemento]", "NMX-C-156-ONNCCE", "[__]", "[__] cm", "[Cumple]"],
+    ["Grado de compactación", "[Plataforma / capa]", "[Norma]", "[__]", "[__] %", "[Cumple]"],
+    ["Tensión del acero de refuerzo", "[Diámetro]", "[Norma]", "[__]", "[__] kg/cm²", "[Cumple]"],
+    ["Resistencia de piezas de mampostería", "[Muros]", "[Norma]", "[__]", "[__] kg/cm²", "[Cumple]"],
+]
+_IX_HITOS_BASE = [
+    ("Inicio de supervisión", "Programado"), ("Cimentación", "Programado"), ("Estructura", "Programado"),
+    ("Instalaciones y acabados", "Programado"), ("Entrega-recepción", "Programado"),
+]
+
+
+async def _innova_modulo_registros(pid: str, clave: str) -> Tuple[Optional[dict], List[dict]]:
+    """(módulo, registros) del módulo personalizado del proyecto que trae los campos de la
+    plantilla de inicio `clave`; (None, []) si no existe."""
+    ids = _IX_CAMPOS_MODULO[clave]
+    mod = await db.custom_modules.find_one({"project_id": pid, "activo": True, "campos.id": {"$all": list(ids)}})
+    if not mod:
+        return None, []
+    regs = await db.custom_module_records.find({"project_id": pid, "module_id": mod["id"]}, {"fotos": 0, "historial": 0}) \
+        .sort("fecha", 1).to_list(length=2000)
+    return mod, regs
+
+
+def _ix_cerrado(mod: dict, valores: dict) -> bool:
+    return any(c.get("estatus") and valores.get(c["id"]) in (c.get("cierre") or []) for c in mod.get("campos") or [])
+
+
+def _ix_mes_txt(d: date) -> str:
+    return f"{_MESES_ES_COMPLETO[d.month - 1].capitalize()} {d.year}"
+
+
+async def _innova_contexto(pid: str, proj: dict, mes: date, numero: Optional[str] = None,
+                           corte: Optional[date] = None) -> dict:
+    """Todo lo que lleva el informe del mes `mes` (día 1), ya formateado. Lo que no se tiene
+    queda como "[__]" y se anota en `faltantes` con la fuente de donde se llenará."""
+    hoy = hoy_proyecto(proj)
+    fin_mes = date(mes.year + (mes.month == 12), mes.month % 12 + 1, 1) - timedelta(days=1)
+    if corte is None:
+        corte = min(fin_mes, hoy) if mes <= hoy else fin_mes
+    corte = max(min(corte, fin_mes), mes)
+    faltantes: List[dict] = []
+
+    def falta(clave: str, etiqueta: str, fuente: str) -> None:
+        faltantes.append({"clave": clave, "etiqueta": etiqueta, "fuente": fuente})
+
+    # --- Dirac ---
+    data = await _dirac_datos_proyecto(pid, proj)
+    dz = _innova_dirac(data, corte, mes, fin_mes) if data else None
+    if not data:
+        falta("dirac", "Conexión a Dirac", "Conecta la URL de Dirac del proyecto (pantalla Dirac)")
+    # --- Ficha ---
+    pdir = await _proj_con_dirac(proj) if data else proj
+    dc = _sanitize_datos_contrato(pdir.get("datos_contrato"))
+    cdir = (dz or {}).get("contrato") or {}
+
+    def dcv(campo: str) -> str:
+        return _dc_valor(dc, campo, ("obra", "supervision"))
+
+    nombre = (proj.get("name") or "").strip() or INNOVA_PH
+    ubicacion = dcv("ubicacion")
+    contrato = dcv("contrato") or (proj.get("contract_number") or "").strip()
+    contratista = dcv("empresa") or (proj.get("constructora") or "").strip()
+    inicio = dcv("inicio") or (_fmt_iso_dmy(proj["start_date"]) if proj.get("start_date") else "")
+    fin = dcv("fin") or (_fmt_iso_dmy(proj["end_date"]) if proj.get("end_date") else "")
+    dias = dcv("plazo_dias")
+    if not dias:
+        d0 = _ix_fecha_iso(cdir.get("fecha_inicio") or proj.get("start_date"))
+        d1 = _ix_fecha_iso(cdir.get("fecha_final") or proj.get("end_date"))
+        dias = str((d1 - d0).days + 1) if d0 and d1 and d1 >= d0 else ""
+    monto = dcv("monto")
+    residente = dcv("residente")
+    servicio = dcv("servicio") or INNOVA_SERVICIO_DEFECTO
+    cliente = (proj.get("cliente_principal") or "").strip()
+    for clave, etq, val, fuente in (
+        ("ubicacion", "Ubicación", ubicacion, "Datos de contrato"), ("cliente", "Cliente", cliente, "Datos del proyecto"),
+        ("contrato", "Número de contrato", contrato, "Datos del proyecto o Dirac"),
+        ("contratista", "Contratista de obra", contratista, "Datos del proyecto o Dirac"),
+        ("plazo", "Plazo (días, inicio y término)", dias and inicio and fin, "Datos de contrato o Dirac"),
+        ("residente", "Residente de supervisión", residente, "Datos de contrato"),
+        ("monto", "Monto de obra supervisada", monto, "Datos de contrato o Dirac"),
+    ):
+        if not val:
+            falta(clave, etq, fuente)
+    plazo = f"{dias or INNOVA_PH} días · {inicio or '[inicio]'} – {fin or '[término]'}"
+    ficha = [
+        ("CLIENTE", cliente or INNOVA_PH), ("SERVICIO", servicio), ("UBICACIÓN", ubicacion or INNOVA_PH),
+        ("CONTRATO", f"No. {contrato or INNOVA_PH}"), ("CONTRATISTA DE OBRA", contratista or "[Empresa constructora]"),
+        ("PLAZO", plazo), ("RESIDENTE DE SUPERVISIÓN", residente or "[Nombre]"),
+        ("MONTO DE OBRA SUPERVISADA", f"{monto} MXN" if monto else "[$__] MXN"),
+    ]
+    # --- Número de informe y periodo ---
+    if not numero and proj.get("start_date"):
+        d0 = _ix_fecha_iso(proj["start_date"])
+        if d0:
+            n = (mes.year - d0.year) * 12 + (mes.month - d0.month) + 1
+            numero = f"{n:02d}" if n >= 1 else None
+    numero = (numero or "").strip()
+    if not numero:
+        falta("numero", "Número de informe", "Se calcula con la fecha de inicio del proyecto, o captúralo al exportar")
+    mes_txt = _ix_mes_txt(mes)
+    pie = f"Informe de supervisión No. {numero or INNOVA_PH} · {mes_txt}"
+
+    # --- Resumen: lo capturado a mano manda sobre Dirac ---
+    ini_dt = datetime.combine(mes, datetime.min.time(), tzinfo=MX_TZ)
+    fin_dt = datetime.combine(fin_mes, datetime.max.time(), tzinfo=MX_TZ)
+    manual = await _resumen_del_periodo(pid, "reportes_mensuales", ini_dt, fin_dt)
+    fis = (manual or {}).get("avance_fisico") if (manual or {}).get("avance_fisico") is not None else (dz or {}).get("fisico")
+    prog = (manual or {}).get("programado") if (manual or {}).get("programado") is not None else (dz or {}).get("programado")
+    fin_pct = (manual or {}).get("avance_financiero") if (manual or {}).get("avance_financiero") is not None else (dz or {}).get("financiero")
+    est_monto = (manual or {}).get("estimado")
+    if not est_monto and (dz or {}).get("estimado") is not None:
+        est_monto = _money_fmt(Decimal(str(dz["estimado"])))
+    desv = round(fis - prog, 2) if fis is not None and prog is not None else None
+    estatus = _resumen_estatus({"estatus": (manual or {}).get("estatus"), "avance_fisico": fis, "programado": prog})
+    mensajes = [m for m in ((manual or {}).get("mensajes") or []) if m and m.strip()]
+    mod_acu, regs_acu = await _innova_modulo_registros(pid, "acuerdos")
+    mod_rie, regs_rie = await _innova_modulo_registros(pid, "riesgos")
+    mod_hit, regs_hit = await _innova_modulo_registros(pid, "hitos")
+    mod_ens, regs_ens = await _innova_modulo_registros(pid, "ensayes")
+    acuerdos_abiertos = [r for r in regs_acu if not _ix_cerrado(mod_acu, r.get("valores") or {})] if mod_acu else []
+    if dz and len(mensajes) < 3:
+        auto: List[str] = []
+        if fis is not None:
+            frs = [f for f in dz["frentes"] if f["real"] is not None]
+            top = max(frs, key=lambda f: f["real"], default=None)
+            auto.append(f"Avance físico acumulado de {_ix_num(fis)}%" + (f" frente a {_ix_num(prog)}% programado" if prog is not None else "")
+                        + (f"; el frente con mayor avance es {top['nombre']} ({_ix_num(top['real'])}%)." if top else "."))
+        rez = [f for f in dz["frentes"] if f["real"] is not None and f["prog"] is not None]
+        peor = min(rez, key=lambda f: f["real"] - f["prog"], default=None)
+        if peor and peor["real"] - peor["prog"] < -1:
+            auto.append(f"{peor['nombre']}: {_ix_num(peor['real'])}% real vs {_ix_num(peor['prog'])}% programado "
+                        f"({_ix_signed(peor['real'] - peor['prog'])} pts)" + (f"; {dz['atrasados']} {'concepto' if dz['atrasados'] == 1 else 'conceptos'} con atraso." if dz["atrasados"] else "."))
+        elif rez:
+            auto.append("Sin desviaciones relevantes frente al programa en los frentes de obra.")
+        if acuerdos_abiertos:
+            v = acuerdos_abiertos[0].get("valores") or {}
+            auto.append(_ix_corta(str(v.get("acuerdo") or ""), 140))
+        elif dz["alertas"]:
+            auto.append(_ix_corta(dz["alertas"][0]["texto"], 140))
+        for m in auto:
+            if len(mensajes) < 3 and m:
+                mensajes.append(m)
+    base_msgs = ["[Logro o avance más relevante del periodo]", "[Principal desviación y su causa]",
+                 "[Decisión o acción que se requiere del cliente]"]
+    if len(mensajes) < 3:
+        falta("mensajes", "Mensajes clave del periodo", "Resumen del periodo (captura) o se arman con Dirac")
+    mensajes = (mensajes + base_msgs[len(mensajes):])[:3]
+    if fis is None:
+        falta("avance_fisico", "Avance físico", "Dirac o Resumen del periodo")
+    if prog is None:
+        falta("programado", "Avance programado", "Dirac (programa del contrato) o Resumen del periodo")
+    if fin_pct is None:
+        falta("avance_financiero", "Avance financiero", "Dirac (estimaciones) o Resumen del periodo")
+    if estatus is None:
+        falta("estatus", "Estatus general", "Se calcula con la desviación, o se captura en Resumen del periodo")
+    resumen = {
+        "fisico_txt": f"{_ix_num(fis)}%" if fis is not None else f"{INNOVA_PH}%",
+        "programado_txt": f"{_ix_num(prog)}%" if prog is not None else f"{INNOVA_PH}%",
+        "financiero_txt": f"{_ix_num(fin_pct)}%" if fin_pct is not None else f"{INNOVA_PH}%",
+        "estimado_txt": f"{est_monto} MXN" if est_monto else "[$__] MXN",
+        "desviacion_txt": _ix_signed(desv) if desv is not None else "[±__]",
+        "estatus": estatus, "mensajes": mensajes,
+    }
+
+    # --- Actividades, frentes, curva ---
+    if dz and not dz["frentes"]:
+        falta("frentes", "Avance por frente de obra", "Dirac (frentes del contrato)")
+    if not dz:
+        falta("frentes", "Avance por frente de obra", "Dirac (frentes del contrato)")
+    actividades = {"realizadas": (dz or {}).get("realizadas") or [], "programadas": (dz or {}).get("programadas") or []}
+    if not actividades["realizadas"]:
+        falta("actividades", "Actividades del periodo", "Dirac (registros de avance del mes)")
+    curva = (dz or {}).get("curva")
+    if not curva:
+        falta("curva", "Curva S", "Dirac (programa del contrato y avances)")
+    # La curva termina en las mismas cifras del resumen (lo capturado a mano manda sobre Dirac).
+    ic = curva["corte"] if curva else None
+    if curva and ic:
+        if fis is not None:
+            curva["real"][ic] = fis
+        if prog is not None and curva["prog"][ic] is not None:
+            curva["prog"][ic] = prog
+    c_real, c_prog = fis, prog
+    c_desv = desv
+
+    # --- Fotos del mes (reportes de campo) ---
+    q = {"project_id": pid, "created_at": {"$gte": ini_dt, "$lte": fin_dt}}
+    reps = await db.reports.find(_con_fotos(q), {
+        "_id": 0, "id": 1, "title": 1, "created_at": 1, "node_path_names": 1, "images": 1, "n_images": 1,
+        "photo_captions": 1, "actividades": 1,
+    }).sort("created_at", -1).to_list(length=40)
+    await fotos_store.hidratar(db, reps, 1)
+    fotos: List[dict] = []
+    vistos_nodo: set = set()
+    for r in reps:
+        path = r.get("node_path_names") or []
+        clave_nodo = tuple(path[:2])
+        if clave_nodo in vistos_nodo and len(reps) > 12:
+            continue
+        vistos_nodo.add(clave_nodo)
+        for i, im in enumerate((r.get("images") or [])[:1]):
+            try:
+                raw = base64.b64decode(_strip_b64_prefix(im)) if isinstance(im, str) else None
+            except Exception:
+                raw = None
+            if not raw:
+                continue
+            caps = r.get("photo_captions") or []
+            creado = r.get("created_at")
+            d_foto = creado.astimezone(MX_TZ).date() if isinstance(creado, datetime) else None
+            fotos.append({
+                "bytes": raw, "n": len(fotos) + 1,
+                "titulo": (caps[i] if i < len(caps) and caps[i] else r.get("title") or (r.get("actividades") or "Avance de obra")),
+                "frente": path[0] if path else "", "ubicacion": " › ".join(path[-2:]) if path else "",
+                "fecha": d_foto.strftime("%d/%m/%Y") if d_foto else "", "dm": d_foto.strftime("%d/%m") if d_foto else "",
+            })
+        if len(fotos) >= 7:
+            break
+    if not fotos:
+        falta("fotos", "Registro fotográfico", "Reportes de campo con fotos dentro del mes")
+
+    # --- Ensayes ---
+    filas_ens: List[List[str]] = []
+    conformes = no_conf = 0
+    if mod_ens:
+        for r in regs_ens:
+            v = r.get("valores") or {}
+            f_reg = _ix_fecha_iso(r.get("fecha"))
+            if not f_reg or not (mes <= f_reg <= fin_mes):
+                continue
+            dict_ = str(v.get("dictamen") or "")
+            if dict_.lower().startswith("cumple"):
+                conformes += 1
+            elif dict_:
+                no_conf += 1
+            res = str(v.get("resultado") or "")
+            uni = str(v.get("unidad") or "")
+            filas_ens.append([_ix_corta(v.get("ensaye"), 60), _ix_corta(v.get("elemento"), 30), _ix_corta(v.get("norma"), 28),
+                              str(v.get("muestras") if v.get("muestras") is not None else ""), _ix_corta(f"{res} {uni}".strip(), 18),
+                              _ix_corta(dict_, 14)])
+    if not filas_ens:
+        falta("ensayes", "Ensayes de laboratorio", "Módulo «Ensayes de laboratorio» (Creador de módulos)")
+        ensayes = {"filas": [list(f) for f in _IX_ENSAYES_BASE], "total_txt": INNOVA_PH, "conformes_txt": INNOVA_PH,
+                   "no_conformes_txt": INNOVA_PH}
+    else:
+        ensayes = {"filas": filas_ens, "total_txt": str(len(filas_ens)), "conformes_txt": str(conformes), "no_conformes_txt": str(no_conf)}
+
+    # --- Hitos ---
+    hitos: List[dict] = []
+    if mod_hit and regs_hit:
+        for r in regs_hit:
+            v = r.get("valores") or {}
+            hitos.append({"hito": str(v.get("hito") or ""), "estatus": str(v.get("estatus") or "Programado"),
+                          "programado": str(v.get("programado") or ""), "real": str(v.get("real") or ""),
+                          "condicion": str(v.get("condicion") or "")})
+        hitos.sort(key=lambda h: h["programado"] or "9999")
+    elif dz and dz["hitos"]:
+        hitos = dz["hitos"]
+    if not hitos:
+        falta("hitos", "Programa e hitos", "Módulo «Hitos del programa» (Creador de módulos) o frentes de Dirac")
+        hitos = [{"hito": h, "estatus": e, "programado": "", "real": "", "condicion": ""} for h, e in _IX_HITOS_BASE]
+    if len(hitos) > 6:  # los 6 más relevantes: lo concluido más reciente + lo que sigue
+        hechos = [h for h in hitos if h["estatus"] == "Concluido"]
+        pend = [h for h in hitos if h["estatus"] != "Concluido"]
+        hitos = (hechos[-2:] + pend)[:6] if len(pend) >= 4 else (hechos[-(6 - len(pend)):] + pend)
+    sig = next((h for h in hitos if h["estatus"] != "Concluido"), None)
+    if sig and sig["hito"] and sig["programado"]:
+        proximo = f"{sig['hito']} · {_fmt_dm(sig['programado'])}" + (f" · Condición: {sig['condicion']}" if sig["condicion"] else "")
+    elif sig and sig["hito"] and not sig["programado"] and (hitos[0]["programado"] or hitos[0]["real"]):
+        proximo = sig["hito"]
+    else:
+        proximo = "[nombre del hito] · [dd/mm/aaaa] · Condición: [requisito para cumplirlo]"
+
+    # --- Riesgos y acuerdos ---
+    riesgos: List[List[str]] = []
+    if mod_rie and regs_rie:
+        for r in regs_rie:
+            v = r.get("valores") or {}
+            if _ix_cerrado(mod_rie, v):
+                continue
+            accion = " · ".join(p for p in (str(v.get("accion") or ""), str(v.get("responsable") or "")) if p)
+            riesgos.append([_ix_corta(v.get("riesgo"), 90), str(v.get("nivel") or ""), _ix_corta(accion, 70)])
+    elif dz and dz["alertas"]:
+        for a in dz["alertas"][:7]:
+            riesgos.append([_ix_corta(a["texto"], 90), "Alto" if a["nivel"] == "rojo" else "Medio", "Por definir"])
+    if not riesgos:
+        falta("riesgos", "Riesgos y desviaciones", "Módulo «Riesgos y desviaciones» (Creador de módulos) o alertas de Dirac")
+        riesgos = [["[Descripción]", n, "[Acción · responsable]"] for n in ("[Alto]", "[Medio]", "[Bajo]")]
+    acuerdos: List[List[str]] = []
+    for r in acuerdos_abiertos:
+        v = r.get("valores") or {}
+        acuerdos.append([_ix_corta(v.get("acuerdo"), 100), _ix_corta(v.get("responsable"), 24),
+                         (_ix_fecha_iso(v.get("fecha_compromiso")) or date.min).strftime("%d/%m") if v.get("fecha_compromiso") else ""])
+    if not acuerdos:
+        falta("acuerdos", "Acuerdos con el cliente", "Módulo «Acuerdos con el cliente» (Creador de módulos)")
+        acuerdos = [["[Acuerdo]", "[Nombre]", "[dd/mm]"] for _ in range(3)]
+
+    contacto = " · ".join(p for p in (dcv("correo"), dcv("telefono")) if p)
+    if not contacto:
+        falta("contacto", "Contacto del residente", "Datos de contrato (correo y teléfono)")
+    logo = None
+    raw_logo = (await db.projects.find_one({"id": pid}, {"_id": 0, "cliente_logo": 1}) or {}).get("cliente_logo")
+    if raw_logo:
+        try:
+            logo = base64.b64decode(_strip_b64_prefix(raw_logo))
+        except Exception:
+            logo = None
+    if not logo:
+        logo = _ix_asset("cliente")
+    return {
+        "nombre": nombre, "ubicacion": ubicacion, "servicio": servicio, "mes_txt": mes_txt,
+        "corte_txt": corte.strftime("%d/%m/%Y"), "informe_txt": f"No. {numero or INNOVA_PH}", "pie": pie,
+        "ficha": ficha, "foto_ficha": fotos[0]["bytes"] if fotos else None, "resumen": resumen,
+        "actividades": actividades, "frentes": (dz or {}).get("frentes") or [],
+        "curva": curva,
+        "curva_real_txt": f"{_ix_num(c_real)}%" if c_real is not None else f"{INNOVA_PH}%",
+        "curva_prog_txt": f"{_ix_num(c_prog)}%" if c_prog is not None else f"{INNOVA_PH}%",
+        "curva_desv_txt": f"{_ix_signed(c_desv)} pts" if c_desv is not None else "[±__] pts",
+        "fotos": fotos, "ensayes": ensayes, "hitos": hitos, "proximo_hito": proximo,
+        "riesgos": riesgos, "acuerdos": acuerdos,
+        "residente": residente or "[Nombre]", "contacto": contacto or "[correo] · [teléfono]",
+        "logo_cliente": logo, "faltantes": faltantes, "dirac_conectado": bool(data),
+        "mes": mes.isoformat()[:7],
+    }
+
+
+def _innova_mes_param(mes: Optional[str], proj: dict) -> date:
+    if not mes:
+        h = hoy_proyecto(proj)
+        return date(h.year, h.month, 1)
+    try:
+        y, m = mes.split("-")
+        return date(int(y), int(m), 1)
+    except (ValueError, AttributeError):
+        raise HTTPException(400, "mes debe ser AAAA-MM")
+
+
+@api.get("/projects/{pid}/informe-supervision/estado")
+async def informe_supervision_estado(pid: str, mes: Optional[str] = None, user: dict = Depends(current_user)):
+    """Qué del informe ya está lleno y qué falta (con la fuente de cada dato)."""
+    proj = await ensure_project_access(user, pid)
+    ctx = await _innova_contexto(pid, proj, _innova_mes_param(mes, proj))
+    return {
+        "mes": ctx["mes"], "mes_txt": ctx["mes_txt"], "corte": ctx["corte_txt"], "numero": ctx["informe_txt"],
+        "dirac_conectado": ctx["dirac_conectado"], "faltantes": ctx["faltantes"],
+        "fotos": len(ctx["fotos"]), "frentes": len(ctx["frentes"]),
+        "estatus": ctx["resumen"]["estatus"], "avance_fisico": ctx["resumen"]["fisico_txt"],
+    }
+
+
+@api.get("/projects/{pid}/export/informe-supervision.pptx")
+async def export_informe_supervision(
+    pid: str, mes: Optional[str] = None, numero: Optional[str] = Query(None, max_length=12),
+    user: dict = Depends(current_user),
+):
+    """Informe de supervisión mensual con el formato Innova (plantilla LabDirac)."""
+    proj = await ensure_project_access(user, pid)
+    m = _innova_mes_param(mes, proj)
+    ctx = await _innova_contexto(pid, proj, m, numero)
+    blob = await asyncio.to_thread(_innova_construir_pptx, ctx)
+    fname = _safe_export_filename(proj.get("name") or "proyecto", f"informe-supervision-{ctx['mes']}", "pptx")
+    return StreamingResponse(
+        io.BytesIO(blob),
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
 
 
 async def _gather_modulos_export_data(

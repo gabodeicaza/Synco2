@@ -54,6 +54,7 @@ import { ResumenProyecto } from '@/src/components/ResumenProyecto';
 import { SelectorGeneroNivel } from '@/src/components/SelectorGeneroNivel';
 import { TipoObraProyectoModal } from '@/src/components/TipoObraProyectoModal';
 import { DiracSummaryCard } from '@/src/components/DiracPanel';
+import { InlineWarning } from '@/src/components/InlineWarning';
 import { useEsDirac } from '@/src/utils/dirac';
 import {
   claveDeConcepto, generoDe, generosParaGuardar, migrarGenero, normalizarGeneros, ponerGenero, type MapaGeneros,
@@ -580,8 +581,6 @@ export default function ProjectDetailScreen() {
     const ini = fechaInicioDraft.trim() ? dmyAIso(fechaInicioDraft) : '';
     const fin = fechaTerminoDraft.trim() ? dmyAIso(fechaTerminoDraft) : '';
     if (!nombreDraft.trim()) return setObjetoError(t('proyectoForm.errores.nombreObligatorio'));
-    if (!constructoraDraft.trim()) return setObjetoError(t('proyectoForm.errores.constructoraObligatoria'));
-    if (!contratoDraft.trim()) return setObjetoError(t('proyectoForm.errores.contratoObligatorio'));
     if (ini === null || fin === null) return setObjetoError(t('proyectoForm.errores.fechaInvalida'));
     if (ini && fin && fin < ini) return setObjetoError(t('proyectoForm.errores.terminoAnterior'));
     try {
@@ -1505,6 +1504,14 @@ export default function ProjectDetailScreen() {
             <ScrollView
               contentContainerStyle={[styles.scroll, { paddingBottom: insets.bottom + 32 }]}
             >
+              {/* Datos base que se dejaron pendientes al crear el proyecto. */}
+              {(project?.datos_pendientes?.length ?? 0) > 0 ? (
+                <Pressable onPress={openObjetoModal} style={{ marginBottom: spacing.md }} accessibilityRole="button">
+                  <InlineWarning
+                    message={t('proyectoPantalla.datosPendientes', { datos: (project?.datos_pendientes || []).map((d) => d.etiqueta).join(', ') })}
+                  />
+                </Pressable>
+              ) : null}
               {/* Cablebús: resumen de avance desde Dirac (solo se pinta en ese proyecto). */}
               <View style={{ marginBottom: spacing.md }}>
                 <DiracSummaryCard route="/(coord)/dirac" projectId={pid} />
@@ -1516,6 +1523,15 @@ export default function ProjectDetailScreen() {
                     {esDirac ? 'Conexión y avisos de Dirac' : 'Conectar este proyecto con Dirac'}
                   </Text>
                 </Pressable>
+              </View>
+              {/* Informe de supervisión mensual (plantilla LabDirac / Innova), con datos de Dirac. */}
+              <View style={{ marginBottom: spacing.md }}>
+                <ActionTile
+                  icon="document-text-outline"
+                  title={t('informeSupervision.titulo')}
+                  subtitle={t('informeSupervision.subtituloTile')}
+                  onPress={() => router.push({ pathname: '/(coord)/projects/[id]/informe-supervision' as any, params: { id: pid } })}
+                />
               </View>
               {/* Trazabilidad: hub con todo lo que existe (categorías, documentos,
                   estatus y archivos). Va hasta arriba de Operación. */}

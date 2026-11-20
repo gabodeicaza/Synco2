@@ -251,6 +251,21 @@ export const PLANTILLAS: Plantilla[] = [
     ], { salida: salidaAcumulada(), opciones: { ...OPCIONES_DEFAULT, mostrar_fecha: false, mostrar_totales: false, ocultar_cerrados: true } }),
   },
   {
+    // Alimenta la diapositiva "Ensayes de laboratorio" del informe de supervisión mensual (Innova):
+    // el backend busca el módulo por los ids de estos campos (ensaye … dictamen) y cuenta
+    // conformes / no conformes con el dictamen. No cambies esos ids.
+    clave: 'ensayes_laboratorio', nombre: 'Ensayes de laboratorio', descripcion: 'Ensaye, elemento, norma, muestras, resultado y dictamen (cumple / no cumple)', icon: 'flask-outline',
+    crear: () => base('Ensayes de laboratorio', 'Resultados de ensayes del periodo con su dictamen', 'flask-outline', [
+      c('ensaye', 'Ensaye', 'texto', { requerido: true }),
+      c('elemento', 'Elemento', 'texto'),
+      c('norma', 'Norma', 'texto'),
+      c('muestras', 'Muestras', 'numero', { agregacion: 'suma' }),
+      c('resultado', 'Resultado', 'texto'),
+      c('unidad', 'Unidad', 'texto'),
+      c('dictamen', 'Dictamen', 'seleccion', { opciones: ['Cumple', 'No cumple'], requerido: true, agregacion: 'conteo' }),
+    ], { salida: salidaDefault({ reportes_semanales: 'tabla', reportes_mensuales: 'tabla' }), opciones: { ...OPCIONES_DEFAULT, mostrar_totales: false } }),
+  },
+  {
     clave: 'indicadores', nombre: 'Indicadores meta vs real', descripcion: 'Meta, real y % de cumplimiento calculado', icon: 'speedometer-outline',
     crear: () => base('Indicadores', 'Seguimiento de metas contra lo realizado', 'speedometer-outline', [
       c('indicador', 'Indicador', 'texto', { requerido: true }),

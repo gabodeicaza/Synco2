@@ -97,6 +97,13 @@ describe('definición y plantillas', () => {
       expect(PLANTILLAS.find((p) => p.clave === clave)!.crear().opciones!.ocultar_cerrados).toBe(true);
     }
   });
+  it('la plantilla de ensayes trae los ids que busca el informe de supervisión (Innova)', () => {
+    const d = PLANTILLAS.find((p) => p.clave === 'ensayes_laboratorio')!.crear();
+    expect(validarDefinicion({ ...d })).toBeNull();
+    const ids = (d.campos || []).map((x) => x.id);
+    expect(ids).toEqual(['ensaye', 'elemento', 'norma', 'muestras', 'resultado', 'unidad', 'dictamen']);
+    expect(d.campos!.find((x) => x.id === 'dictamen')!.opciones).toEqual(['Cumple', 'No cumple']);
+  });
   it('detecta nombre vacío, sin campos, lista sin opciones y fórmula vacía', () => {
     expect(validarDefinicion({ nombre: ' ', campos: [num('a')] })).toMatch(/nombre/);
     expect(validarDefinicion({ nombre: 'x', campos: [] })).toMatch(/campo/);

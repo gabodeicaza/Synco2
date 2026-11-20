@@ -35,6 +35,8 @@ const CAMPOS: { key: Campo; label: string; placeholder: string; multiline?: bool
   { key: 'plazo_dias', label: 'Plazo en días (ficha del proyecto)', placeholder: '347', solo: 'obra' },
   { key: 'servicio', label: 'Servicio (ficha del proyecto)', placeholder: 'Supervisión técnica y control de calidad', solo: 'supervision' },
   { key: 'residente', label: 'Residente de supervisión (ficha del proyecto)', placeholder: 'Ing. Nombre Apellido', solo: 'supervision' },
+  { key: 'correo', label: 'Correo del residente (cierre del informe)', placeholder: 'residente@empresa.com', solo: 'supervision' },
+  { key: 'telefono', label: 'Teléfono del residente (cierre del informe)', placeholder: '55 1234 5678', solo: 'supervision' },
 ];
 
 const BLOQUE_LABEL: Record<Bloque, string> = { obra: 'OBRA', supervision: 'SUPERVISIÓN' };

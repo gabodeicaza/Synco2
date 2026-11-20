@@ -1307,6 +1307,8 @@ export interface DatosContratoBloque {
   servicio?: string;
   plazo_dias?: string;
   residente?: string;
+  correo?: string;
+  telefono?: string;
 }
 
 export type ResumenJerarquia = 'diario' | 'semanal' | 'mensual';
@@ -1335,11 +1337,20 @@ export interface DatosContrato {
   supervision?: DatosContratoBloque;
 }
 
+export interface InformeSupervisionFaltante { clave: string; etiqueta: string; fuente: string }
+export interface InformeSupervisionEstado {
+  mes: string; mes_txt: string; corte: string; numero: string; dirac_conectado: boolean;
+  faltantes: InformeSupervisionFaltante[]; fotos: number; frentes: number;
+  estatus: ResumenSemaforo | null; avance_fisico: string;
+}
+
 export interface Project {
   id: string;
   name: string;
   constructora: string;
   contract_number: string;
+  /** Datos base que todavía no se llenan (se permiten vacíos al crear el proyecto). */
+  datos_pendientes?: { clave: string; etiqueta: string }[];
   objeto_contrato?: string | null;
   // Diapositiva "DATOS DE CONTRATO" del informe PPTX (obra y supervisión).
   datos_contrato?: DatosContrato | null;
@@ -3990,6 +4001,22 @@ export const api = {
     const cd = res.headers.get('Content-Disposition') || '';
     const m = cd.match(/filename="?([^"]+)"?/);
     return { blob: await res.blob(), filename: (m && m[1]) || `reporte_${period}.pptx` };
+  },
+
+  informeSupervisionEstado: (pid: string, mes?: string) =>
+    request<InformeSupervisionEstado>('GET', `/projects/${pid}/informe-supervision/estado${mes ? `?mes=${mes}` : ''}`),
+  downloadInformeSupervision: async (pid: string, mes: string, numero?: string): Promise<{ blob: Blob; filename: string }> => {
+    const tok = await getToken();
+    const qs = new URLSearchParams({ mes });
+    if (numero?.trim()) qs.set('numero', numero.trim());
+    const res = await fetch(`${BASE}/projects/${pid}/export/informe-supervision.pptx?${qs.toString()}`, {
+      method: 'GET',
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+    });
+    if (!res.ok) throw new ApiError(res.status, await _downloadErrorMessage(res, 'Error al descargar el informe'));
+    const cd = res.headers.get('Content-Disposition') || '';
+    const m = cd.match(/filename="?([^"]+)"?/);
+    return { blob: await res.blob(), filename: (m && m[1]) || `informe_supervision_${mes}.pptx` };
   },
 
   listEvents: (pid: string, range: string = 'upcoming', limit = 500, mine = false, desde?: string, hasta?: string) =>
