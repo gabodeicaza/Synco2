@@ -8271,16 +8271,8 @@ def _traz_limpia_lista(v: List[str]) -> List[str]:
     return [(x or "").strip()[:60] for x in v]
 
 
-@api.patch("/projects/{pid}/trazabilidad-concreto/{rid}")
-async def update_traz_concreto(pid: str, rid: str, body: TrazConcretoPatch, user: dict = Depends(current_user)):
-    """Edita un colado (texto, ollas y resultados). Captura abierta a cualquier rol de escritura (como el resto del módulo)."""
-    _assert_write_allowed(user)
-    project = await ensure_project_access(user, pid)
-    _ensure_modulo_activo(project, "control_calidad")
-    doc = await db.trazabilidad_concreto.find_one({"id": rid, "project_id": pid}, {"created_by": 1})
-    if not doc:
-        raise HTTPException(404, "Registro no existe")
-    fields = body.model_dump(exclude_unset=True)
+def _traz_campos_validados(fields: dict) -> dict:
+    """Limpia y valida los campos editables de un colado (alta y edición)."""
     upd: dict = {}
     if "tipo" in fields:
         if fields["tipo"] not in TRAZ_CONCRETO_TIPOS:
@@ -8302,6 +8294,44 @@ async def update_traz_concreto(pid: str, rid: str, body: TrazConcretoPatch, user
         if grupo in fields:
             src = fields[grupo] or {}
             upd[grupo] = {k: _traz_limpia_lista(src.get(k) or []) for k in cols}
+    return upd
+
+
+@api.post("/projects/{pid}/trazabilidad-concreto")
+async def create_traz_concreto(pid: str, body: TrazConcretoPatch, user: dict = Depends(current_user)):
+    """Alta manual de un colado. Lo no enviado queda vacío."""
+    _assert_write_allowed(user)
+    project = await ensure_project_access(user, pid)
+    _ensure_modulo_activo(project, "control_calidad")
+    fields = body.model_dump(exclude_unset=True)
+    fields.setdefault("tipo", "concreto")
+    fields.setdefault("fecha", None)
+    campos = _traz_campos_validados(fields)
+    if not (campos.get("ubicacion") or campos.get("elemento") or campos.get("tipo_elemento")):
+        raise HTTPException(400, "Indica al menos la ubicación o el elemento del colado")
+    now = datetime.now(timezone.utc)
+    doc = {
+        "enc": {}, "ubicacion": "", "tipo_elemento": "", "elemento": "", "vol_total": "", "cumplimiento": "", "observaciones": "",
+        **{k: [] for k in _TRAZ_LISTAS},
+        **{g: {k: [] for k in cols} for g, cols in _TRAZ_RESULTADOS.items()},
+        **campos,
+        "id": str(uuid.uuid4()), "project_id": pid,
+        "created_by": user["id"], "created_by_name": user["name"], "created_at": now, "updated_at": now,
+    }
+    await db.trazabilidad_concreto.insert_one(doc)
+    return _traz_public(doc)
+
+
+@api.patch("/projects/{pid}/trazabilidad-concreto/{rid}")
+async def update_traz_concreto(pid: str, rid: str, body: TrazConcretoPatch, user: dict = Depends(current_user)):
+    """Edita un colado (texto, ollas y resultados). Captura abierta a cualquier rol de escritura (como el resto del módulo)."""
+    _assert_write_allowed(user)
+    project = await ensure_project_access(user, pid)
+    _ensure_modulo_activo(project, "control_calidad")
+    doc = await db.trazabilidad_concreto.find_one({"id": rid, "project_id": pid}, {"created_by": 1})
+    if not doc:
+        raise HTTPException(404, "Registro no existe")
+    upd = _traz_campos_validados(body.model_dump(exclude_unset=True))
     if upd:
         upd["updated_at"] = datetime.now(timezone.utc)
         await db.trazabilidad_concreto.update_one({"id": rid}, {"$set": upd})

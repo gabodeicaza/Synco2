@@ -40,6 +40,18 @@ const recorta = (l: string[]) => { const c = [...l]; while (c.length && !c[c.len
 const comas = (l: string[]) => l.join(', ');
 const desdeComas = (t: string) => t.split(',').map((x) => x.trim()).filter(Boolean);
 
+function hoyISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const vaciaRes = () => ({ rev: [], temp: [], masa: [], aire: [], informe: [], muestra: [] });
+const colado = (tipo: TrazConcretoTipo): TrazConcreto => ({
+  id: '', project_id: '', tipo, enc: {}, ubicacion: '', tipo_elemento: '', elemento: '', fecha: hoyISO(), vol_total: '',
+  vol_arribo: [], remisiones: [], unidades: [], hora_salida: [], hora_llegada: [], hora_inicio: [], hora_termino: [],
+  contratista: vaciaRes(), supervision: vaciaRes(), cumplimiento: '', observaciones: '', created_by: '',
+});
+
 function formDe(item: TrazConcreto) {
   return {
     tipo: item.tipo, ubicacion: item.ubicacion, tipo_elemento: item.tipo_elemento, elemento: item.elemento, fecha: item.fecha,
@@ -70,11 +82,11 @@ function Campo({ label, value, onChange, placeholder, multiline, flex, keyboardT
   );
 }
 
-/** Montar con `key={item.id}` para que el formulario arranque con los datos de ese colado. */
-export default function TrazabilidadConcretoEditor({ projectId, item, onClose, onSaved }: {
-  projectId: string; item: TrazConcreto; onClose: () => void; onSaved: (it: TrazConcreto) => void;
+/** Montar con `key={item?.id ?? 'nuevo'}`. `item` null = alta manual de un colado del `tipoNuevo`. */
+export default function TrazabilidadConcretoEditor({ projectId, item, tipoNuevo = 'concreto', onClose, onSaved }: {
+  projectId: string; item: TrazConcreto | null; tipoNuevo?: TrazConcretoTipo; onClose: () => void; onSaved: (it: TrazConcreto, nuevo: boolean) => void;
 }) {
-  const [f, setF] = useState<any>(() => formDe(item));
+  const [f, setF] = useState<any>(() => formDe(item ?? colado(tipoNuevo)));
   const [saving, setSaving] = useState(false);
   const [encAbierto, setEncAbierto] = useState(false);
 
@@ -86,15 +98,16 @@ export default function TrazabilidadConcretoEditor({ projectId, item, onClose, o
     const o: Olla[] = f.ollas;
     try {
       setSaving(true);
-      const saved = await api.updateTrazConcreto(projectId, item.id, {
+      const body = {
         tipo: f.tipo, ubicacion: f.ubicacion, tipo_elemento: f.tipo_elemento, elemento: f.elemento, fecha: f.fecha.trim(),
         vol_total: f.vol_total, cumplimiento: f.cumplimiento, observaciones: f.observaciones, enc: f.enc,
         vol_arribo: lista(o, 'vol'), remisiones: lista(o, 'remision'), unidades: lista(o, 'unidad'),
         hora_salida: lista(o, 'salida'), hora_llegada: lista(o, 'llegada'), hora_inicio: lista(o, 'inicio'), hora_termino: lista(o, 'termino'),
         contratista: { rev: recorta(lista(o, 'revC')), temp: recorta(lista(o, 'tempC')), masa: desdeComas(f.masaC), aire: desdeComas(f.aireC), informe: desdeComas(f.infC), muestra: desdeComas(f.muC) },
         supervision: { rev: recorta(lista(o, 'revS')), temp: recorta(lista(o, 'tempS')), masa: desdeComas(f.masaS), aire: desdeComas(f.aireS), informe: desdeComas(f.infS), muestra: desdeComas(f.muS) },
-      });
-      onSaved(saved);
+      };
+      const saved = item ? await api.updateTrazConcreto(projectId, item.id, body) : await api.createTrazConcreto(projectId, body);
+      onSaved(saved, !item);
     } catch (e: any) {
       Alert.alert('No se pudo guardar', e?.message || 'Intentalo nuevamente.');
     } finally {
@@ -107,7 +120,7 @@ export default function TrazabilidadConcretoEditor({ projectId, item, onClose, o
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={st.backdrop}>
         <View style={st.sheet}>
           <View style={st.sheetHead}>
-            <Text style={st.sheetTitle}>Editar colado</Text>
+            <Text style={st.sheetTitle}>{item ? 'Editar colado' : 'Nuevo colado'}</Text>
             <Pressable accessibilityRole="button" accessibilityLabel="Cerrar" hitSlop={10} onPress={onClose}>
               <Ionicons name="close" size={22} color={colors.text} />
             </Pressable>

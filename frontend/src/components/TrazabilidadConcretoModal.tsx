@@ -207,6 +207,7 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
   const [tipo, setTipo] = useState<TrazConcretoTipo>('concreto');
   const [abierto, setAbierto] = useState<string | null>(null);
   const [editando, setEditando] = useState<TrazConcreto | null>(null);
+  const [creando, setCreando] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -284,7 +285,13 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
         <ScrollView contentContainerStyle={{ padding: spacing.md, paddingBottom: insets.bottom + spacing.xl, alignItems: 'center' }}>
           <View style={{ width: '100%', maxWidth: 960 }}>
             {puedeEscribir ? (
-              <Pressable accessibilityRole="button" onPress={importar} disabled={importing} style={st.importar}>
+              <Pressable accessibilityRole="button" onPress={() => setCreando(true)} style={st.nuevo}>
+                <Ionicons name="add-circle-outline" size={20} color="#fff" />
+                <Text style={st.nuevoTxt}>Nuevo colado ({TRAZ_TIPOS.find((t) => t.key === tipo)?.label})</Text>
+              </Pressable>
+            ) : null}
+            {puedeEscribir ? (
+              <Pressable accessibilityRole="button" onPress={importar} disabled={importing} style={[st.importar, { marginTop: spacing.sm }]}>
                 {importing ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="cloud-upload-outline" size={20} color={colors.primary} />}
                 <View style={{ flex: 1 }}>
                   <Text style={st.importarT}>{importing ? 'Importando…' : 'Importar Excel DIR-CAL-008'}</Text>
@@ -332,10 +339,14 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
           </View>
         </ScrollView>
       </View>
-      {editando ? (
-        <TrazabilidadConcretoEditor key={editando.id} projectId={projectId} item={editando}
-          onClose={() => setEditando(null)}
-          onSaved={(saved) => { setItems((l) => l.map((x) => (x.id === saved.id ? saved : x))); setEditando(null); }} />
+      {editando || creando ? (
+        <TrazabilidadConcretoEditor key={editando?.id ?? 'nuevo'} projectId={projectId} item={editando} tipoNuevo={tipo}
+          onClose={() => { setEditando(null); setCreando(false); }}
+          onSaved={(saved, nuevo) => {
+            setItems((l) => (nuevo ? [saved, ...l] : l.map((x) => (x.id === saved.id ? saved : x))));
+            if (nuevo) { setTipo(saved.tipo); setAbierto(saved.id); }
+            setEditando(null); setCreando(false);
+          }} />
       ) : null}
     </Modal>
   );
@@ -344,6 +355,8 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
 const st = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface },
   title: { fontSize: 16, fontWeight: '800', color: colors.text, flex: 1, textAlign: 'center' },
+  nuevo: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, padding: spacing.md, borderRadius: radius.lg, backgroundColor: colors.primary },
+  nuevoTxt: { color: '#fff', fontWeight: '800', fontSize: 14 },
   importar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.lg, borderWidth: 1.5, borderStyle: 'dashed', borderColor: colors.primary, backgroundColor: colors.primaryLight },
   importarT: { fontSize: 14, fontWeight: '800', color: colors.primaryDark },
   importarS: { fontSize: 12, color: colors.textBody },
