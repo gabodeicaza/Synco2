@@ -2421,6 +2421,7 @@ async def startup_event():
     await _crear_indice(db.seguridad_reportes, [("project_id", 1), ("created_at", -1)])
     await _crear_indice(db.seguridad_fuerza_trabajo, [("project_id", 1), ("mes", 1)], unique=True)
     await _crear_indice(db.materiales_ft, [("project_id", 1), ("mes", 1)])
+    await _crear_indice(db.fuerza_trabajo_manual, [("project_id", 1), ("mes", 1), ("categoria", 1)])
     await _crear_indice(db.seguridad_checklist, "id", unique=True)
     await _crear_indice(db.seguridad_checklist, [("project_id", 1), ("created_at", -1)])
     await _crear_indice(db.riesgos_registros, "id", unique=True)
@@ -17125,6 +17126,10 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
                 desc = _ft_limpia_nombre(_parse_qty_desc(s)[1])
                 if desc:
                     nombres[cat].setdefault(_ft_key(desc), desc)
+    manuales = await db.fuerza_trabajo_manual.find({"project_id": pid}, {"_id": 0}).to_list(length=20000)
+    for d in manuales:  # lo importado desde Excel también forma parte del catálogo (en todos los meses)
+        if d.get("categoria") in nombres and d.get("nombre"):
+            nombres[d["categoria"]].setdefault(_ft_key(d["nombre"]), d["nombre"])
     out: dict = {cat: {n: {} for n in d.values()} for cat, d in nombres.items()}
     cur = db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}},
                           {"created_at": 1, "personnel": 1, "equipment": 1})
@@ -17141,6 +17146,17 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
                     continue
                 fila = out[cat][nombres[cat].get(_ft_key(desc), desc)]
                 fila[dia] = fila.get(dia, 0) + qty
+    # Lo importado desde Excel del mes manda sobre lo derivado de los reportes, solo en los
+    # días que el archivo trae (no se suma, para no contar doble).
+    mes_txt = f"{y:04d}-{m:02d}"
+    for d in manuales:
+        if d.get("mes") != mes_txt or d.get("categoria") not in out:
+            continue
+        fila = out[d["categoria"]].get(nombres[d["categoria"]].get(_ft_key(d["nombre"]), d["nombre"]))
+        if fila is None:
+            continue
+        for dia, qty in (d.get("dias") or {}).items():
+            fila[int(dia)] = qty
     return out
 
 
@@ -17621,6 +17637,88 @@ def _ft_xlsx(y: int, m: int, matriz: dict, materiales: list) -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _ft_parse_hoja_xlsx(ws, y: int, m: int) -> dict:
+    """{nombre: {dia: cantidad}} de una hoja "tabla PERSONAL"/"tabla maquinaria" del A4.1:
+    encabezado "PROGRAMA DE ..." en la columna D, la fila siguiente trae los días del mes
+    y las filas de datos van debajo hasta la primera con nombre vacío."""
+    import calendar
+    filas = list(ws.iter_rows(values_only=True))
+    hi = next((i for i, r in enumerate(filas) if len(r) > 3 and isinstance(r[3], str)
+               and r[3].strip().upper().startswith("PROGRAMA")), None)
+    if hi is None or hi + 1 >= len(filas):
+        raise HTTPException(400, f'La hoja "{ws.title}" no tiene el encabezado "PROGRAMA DE ..."')
+    dias_mes = calendar.monthrange(y, m)[1]
+    cols = {}
+    for j, v in enumerate(filas[hi + 1]):
+        if j >= 4 and isinstance(v, (int, float)) and not isinstance(v, bool) and 1 <= int(v) <= dias_mes:
+            cols[j] = int(v)
+    if not cols:
+        raise HTTPException(400, f'La hoja "{ws.title}" no trae días del mes en la fila bajo el encabezado')
+    out: dict = {}
+    for r in filas[hi + 2:]:
+        nombre = _ft_norm(str(r[3])) if len(r) > 3 and r[3] is not None else ""
+        if not nombre:
+            continue
+        fila = out.setdefault(nombre, {})
+        for j, dia in cols.items():
+            v = r[j] if j < len(r) else None
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                fila[dia] = fila.get(dia, 0) + v
+    # Un día en cero en toda la hoja es un día sin captura (no "cero personas"): no se importa,
+    # para no tapar lo que sí traigan los reportes de ese día.
+    con_datos = {d for f in out.values() for d, v in f.items() if v}
+    return {n: {d: v for d, v in f.items() if d in con_datos} for n, f in out.items()}
+
+
+@api.post("/projects/{pid}/fuerza-trabajo/importar-xlsx")
+async def ft_importar_xlsx(pid: str, mes: str, solo_validar: bool = False,
+                           file: UploadFile = File(...),
+                           user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
+    """Carga personal y maquinaria (lista + cantidad por día) desde el Excel A4.1 del mes.
+    Reemplaza solo lo previamente importado de ese mes (no toca reportes); en los días que
+    trae el archivo, estos valores mandan sobre los derivados de los reportes."""
+    await ensure_project_access(user, pid)
+    y, m, _ = _ft_parse_mes(mes)
+    contenido = await file.read()
+    if len(contenido) > 15 * 1024 * 1024:
+        raise HTTPException(413, "El archivo excede 15 MB")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(contenido), data_only=True)
+    except Exception:
+        raise HTTPException(400, "No se pudo leer el Excel")
+    hojas = {"personal": None, "maquinaria": None}
+    for ws in wb.worksheets:
+        t = ws.title.lower()
+        if "personal" in t:
+            hojas["personal"] = ws
+        elif "maquinaria" in t:
+            hojas["maquinaria"] = ws
+    if not any(hojas.values()):
+        raise HTTPException(400, 'El libro debe tener hojas "tabla PERSONAL" y/o "tabla maquinaria"')
+    datos = {cat: _ft_parse_hoja_xlsx(ws, y, m) for cat, ws in hojas.items() if ws is not None}
+    ahora = datetime.now(timezone.utc).isoformat()
+    resumen: dict = {}
+    for cat, filas in datos.items():
+        base = {_ft_key(n) for n in (_FT_CAT_PERSONAL if cat == "personal" else _FT_CAT_MAQUINARIA)}
+        resumen[cat] = {
+            "filas": len(filas),
+            "nuevas_en_catalogo": sorted(n for n in filas if _ft_key(n) not in base),
+            "total_por_dia": {str(d): sum(f.get(d, 0) for f in filas.values())
+                              for d in sorted({d for f in filas.values() for d in f})},
+        }
+    if solo_validar:
+        return {"mes": mes, "aplicado": False, "resumen": resumen}
+    for cat, filas in datos.items():
+        await db.fuerza_trabajo_manual.delete_many({"project_id": pid, "mes": mes, "categoria": cat})
+        docs = [{"id": str(uuid.uuid4()), "project_id": pid, "mes": mes, "categoria": cat, "nombre": n,
+                 "clave": _ft_key(n), "dias": {str(d): q for d, q in f.items()},
+                 "created_at": ahora, "creado_por": user["id"], "origen": file.filename}
+                for n, f in filas.items()]
+        if docs:
+            await db.fuerza_trabajo_manual.insert_many(docs)
+    return {"mes": mes, "aplicado": True, "resumen": resumen}
 
 
 @api.get("/projects/{pid}/fuerza-trabajo/export.xlsx")
