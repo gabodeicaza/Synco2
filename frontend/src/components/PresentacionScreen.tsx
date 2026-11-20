@@ -31,6 +31,7 @@ import { PERIODO_FINANCIERO_DEFECTO, periodoDePresentacion } from '@/src/utils/f
 import { showToast } from '@/src/utils/toast';
 import { TIPO_ICON, TIPO_LABEL, TIPO_ORDEN_PICKER } from '@/src/components/presentacion/tiposSeccion';
 import { PresentacionPlantillasModal } from '@/src/components/presentacion/PresentacionPlantillasModal';
+import { AccesosCargaPresentacion } from '@/src/components/presentacion/AccesosCargaPresentacion';
 
 
 /** "4 – 10 sep" a partir de la fecha del informe (fecha − 6 días .. fecha). */
@@ -573,6 +574,11 @@ export default function PresentacionScreen({ projectId }: { projectId: string })
                 </View>
               </View>
             ) : null}
+            <View style={[styles.card, { padding: spacing.md, marginBottom: spacing.md }]}>
+              <Text style={styles.seccionTitulo}>Cargar información de la presentación</Text>
+              <Text style={styles.seccionSub}>Acceso directo a las pantallas donde se captura lo que alimenta las láminas</Text>
+              <AccesosCargaPresentacion projectId={projectId} />
+            </View>
             <Pressable accessibilityRole="button" onPress={onRevisar} disabled={revisando}
               style={[styles.card, { flexDirection: 'row', alignItems: 'center', gap: 10, padding: spacing.md, marginBottom: spacing.md }]}>
               <Ionicons name="checkmark-done-circle-outline" size={20} color={colors.primary} />
