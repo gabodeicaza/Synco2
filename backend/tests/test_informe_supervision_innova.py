@@ -231,3 +231,46 @@ def test_datos_de_contrato_guardan_correo_y_telefono_del_residente():
     dc = server._sanitize_datos_contrato(
         {"supervision": {"residente": "Ing. Ana", "correo": "ana@x.mx", "telefono": "55 1234 5678"}})
     assert dc["supervision"]["correo"] == "ana@x.mx" and dc["supervision"]["telefono"] == "55 1234 5678"
+
+
+def _imagenes_pptx(blob: bytes):
+    prs = Presentation(io.BytesIO(blob))
+    return [[sh.image.blob for sh in s.shapes if sh.shape_type == 13] for s in prs.slides]
+
+
+def test_marca_del_proyecto_decide_los_logos_del_informe():
+    from PIL import Image
+
+    def logo_portada(marca):
+        async def go(db):
+            ctx = await server._innova_contexto("p1", {**PROYECTO, "marca": marca}, date(2026, 11, 1))
+            return server._innova_construir_pptx(ctx)
+        blob = _correr(go)
+        return {Image.open(io.BytesIO(b)).size for b in _imagenes_pptx(blob)[0]}
+
+    assert (900, 176) in logo_portada("labdirac")        # logo blanco de LabDirac
+    assert (900, 176) not in logo_portada("dirac")       # Dirac usa su propio logo, no el de LabDirac
+
+
+def test_marca_se_guarda_se_valida_y_por_defecto_es_dirac():
+    async def go(db):
+        user = {"id": "u1", "role": server.ROLE_COORD, "name": "Coord", "email": "c@x.mx"}
+        lab = await server.create_project(server.ProjectIn(name="Lab", marca="labdirac"), user)
+        std = await server.create_project(server.ProjectIn(name="Std"), user)
+        with pytest.raises(server.HTTPException):
+            await server.create_project(server.ProjectIn(name="Mal", marca="otra"), user)
+        return lab, std
+
+    lab, std = _correr(go)
+    assert lab["marca"] == "labdirac" and std["marca"] == "dirac"
+    assert server.marca_de({}) == "dirac" and server.marca_de({"marca": "LabDirac"}) == "labdirac"
+
+
+def test_logos_por_marca_son_distintos_y_validos():
+    from PIL import Image
+    tamanos = {(m, v): Image.open(io.BytesIO(server._logo_marca_bytes(m, v))).size
+               for m in server.MARCAS for v in ("color", "blanco")}
+    assert tamanos[("labdirac", "color")] == tamanos[("labdirac", "blanco")] == (900, 176)
+    assert tamanos[("dirac", "color")] != tamanos[("labdirac", "color")]
+    blanco = Image.open(io.BytesIO(server._logo_marca_bytes("dirac", "blanco"))).convert("RGBA")
+    assert blanco.getpixel((2, 2))[3] == 0  # el fondo del logo Dirac queda transparente

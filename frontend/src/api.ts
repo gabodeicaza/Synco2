@@ -1413,6 +1413,8 @@ export interface Project {
   separador_decimal?: '.' | ',';
   /** Tipo de obra (decide módulos y plantillas por defecto). "legado" = proyecto anterior sin el campo. */
   tipo_obra?: TipoObra;
+  /** Marca de la empresa: decide los logos de los informes. Sin valor = Dirac. */
+  marca?: 'dirac' | 'labdirac';
   /** Género gramatical de los nombres de nivel configurados (clave = nombre del nivel). Sin clave = automático. */
   genero_niveles?: Record<string, 'm' | 'f'>;
   /** Hoy en la zona del proyecto (YYYY-MM-DD), al momento de la consulta. */

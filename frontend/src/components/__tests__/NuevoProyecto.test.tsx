@@ -92,7 +92,7 @@ describe('Nuevo proyecto', () => {
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith({ pathname: '/(coord)/projects/[id]', params: { id: 'nuevo1' } }));
     expect(crearProyecto).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'Libramiento Norte', constructora: 'ICA', contract_number: 'SCT-1', start_date: null,
+      name: 'Libramiento Norte', constructora: 'ICA', contract_number: 'SCT-1', start_date: null, marca: 'dirac',
     }));
     expect(showToast).toHaveBeenCalledWith('Proyecto creado');
     expect(screen.getByLabelText('Nombre del proyecto').props.value).toBe('');

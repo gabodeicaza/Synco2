@@ -801,6 +801,13 @@ export const esMX = {
       finAnterior: 'La hora de fin debe ser posterior a la de inicio.',
     },
   },
+  marcaProyecto: {
+    titulo: 'Marca del proyecto',
+    ayuda: 'Cambia solo los logos de los informes y exportaciones.',
+    dirac: 'Dirac',
+    labdirac: 'LabDirac',
+  },
+
   informeSupervision: {
     titulo: 'Informe de supervisión (formato Innova)',
     subtituloTile: 'Informe mensual con la plantilla LabDirac: avance, curva S, fotos, ensayes, hitos y acuerdos. Se llena con Dirac.',

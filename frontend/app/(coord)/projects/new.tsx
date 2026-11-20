@@ -14,6 +14,7 @@ import { FormField } from '@/src/components/FormField';
 import { InlineError } from '@/src/components/InlineError';
 import { InlineWarning } from '@/src/components/InlineWarning';
 import { SelectorTipoObra } from '@/src/components/SelectorTipoObra';
+import { Marca, MARCA_DEFECTO, SelectorMarca } from '@/src/components/SelectorMarca';
 import { TIPO_OBRA_DEFECTO, TipoObraElegible } from '@/src/utils/tipoObraModulos';
 import { useEnvio } from '@/src/hooks/useEnvio';
 import { useFormErrors } from '@/src/hooks/useFormErrors';
@@ -38,12 +39,14 @@ export default function NewProjectScreen() {
   const { guardando, ejecutar } = useEnvio();
   const [f, setF] = useState(FORMULARIO_VACIO);
   const [tipoObra, setTipoObra] = useState<TipoObraElegible>(TIPO_OBRA_DEFECTO);
+  const [marca, setMarca] = useState<Marca>(MARCA_DEFECTO);
 
   const poner = <K extends keyof typeof FORMULARIO_VACIO>(k: K) => (v: string) => setF((prev) => ({ ...prev, [k]: v }));
 
   function reiniciar() {
     setF(FORMULARIO_VACIO);
     setTipoObra(TIPO_OBRA_DEFECTO);
+    setMarca(MARCA_DEFECTO);
     limpiarTodo();
     scrollRef.current?.scrollTo?.({ y: 0, animated: false });
   }
@@ -78,6 +81,7 @@ export default function NewProjectScreen() {
           end_date: dmyAIso(f.fechaTermino),
           description: f.descripcion.trim() || null,
           tipo_obra: tipoObra,
+          marca,
         });
         const pendientes: { etiqueta: string }[] = (p as any).datos_pendientes || [];
         showToast(pendientes.length
@@ -159,6 +163,7 @@ export default function NewProjectScreen() {
           placeholder={t('proyectoForm.descripcionPlaceholder')} multiline inputStyle={styles.multilinea}
           textAlignVertical="top" editable={!guardando}
         />
+        <SelectorMarca value={marca} onChange={setMarca} disabled={guardando} />
         <SelectorTipoObra value={tipoObra} onChange={setTipoObra} disabled={guardando} />
 
         <InlineError message={errorGeneral} />

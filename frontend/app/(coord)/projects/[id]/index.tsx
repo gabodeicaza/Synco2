@@ -55,6 +55,7 @@ import { SelectorGeneroNivel } from '@/src/components/SelectorGeneroNivel';
 import { TipoObraProyectoModal } from '@/src/components/TipoObraProyectoModal';
 import { DiracSummaryCard } from '@/src/components/DiracPanel';
 import { InlineWarning } from '@/src/components/InlineWarning';
+import { Marca, MARCA_DEFECTO, SelectorMarca } from '@/src/components/SelectorMarca';
 import { useEsDirac } from '@/src/utils/dirac';
 import {
   claveDeConcepto, generoDe, generosParaGuardar, migrarGenero, normalizarGeneros, ponerGenero, type MapaGeneros,
@@ -312,6 +313,7 @@ export default function ProjectDetailScreen() {
   const [nombreDraft, setNombreDraft] = useState('');
   const [constructoraDraft, setConstructoraDraft] = useState('');
   const [contratoDraft, setContratoDraft] = useState('');
+  const [marcaDraft, setMarcaDraft] = useState<Marca>(MARCA_DEFECTO);
   const [fechaInicioDraft, setFechaInicioDraft] = useState('');
   const [fechaTerminoDraft, setFechaTerminoDraft] = useState('');
   const [descripcionDraft, setDescripcionDraft] = useState('');
@@ -535,6 +537,7 @@ export default function ProjectDetailScreen() {
     setNombreDraft((project as any).name || '');
     setConstructoraDraft((project as any).constructora || '');
     setContratoDraft((project as any).contract_number || '');
+    setMarcaDraft(((project as any).marca as Marca) || MARCA_DEFECTO);
     setFechaInicioDraft(isoADmy((project as any).start_date));
     setFechaTerminoDraft(isoADmy((project as any).end_date));
     setDescripcionDraft((project as any).description || '');
@@ -589,6 +592,7 @@ export default function ProjectDetailScreen() {
         name: nombreDraft.trim(),
         constructora: constructoraDraft.trim(),
         contract_number: contratoDraft.trim(),
+        marca: marcaDraft,
         // '' (no null): el backend ignora null; '' limpia el valor.
         start_date: ini,
         end_date: fin,
@@ -2578,6 +2582,7 @@ export default function ProjectDetailScreen() {
                   style={styles.catInput}
                 />
               </View>
+              <SelectorMarca value={marcaDraft} onChange={setMarcaDraft} disabled={objetoSaving} />
               <View>
                 <Text style={styles.catLabel}>{t('proyectoForm.fechaInicio')}</Text>
                 <TextInput
