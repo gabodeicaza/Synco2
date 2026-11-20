@@ -807,6 +807,17 @@ export interface TrazConcreto {
   created_by: string;
 }
 export interface TrazImportResultado { creados: number; duplicados: number; omitidas: string[]; hojas: Record<string, number> }
+// === Reporte diario a directivos (PDF por correo) =========================
+export interface ReporteDirectivosConfig {
+  activo: boolean;
+  hora: string; // HH:MM, hora de CDMX
+  dias: 'lun_vie' | 'todos';
+  correos: string[];
+  ultimo_envio_fecha?: string | null;
+  ultimo_envio_en?: string | null;
+  ultimo_envio_estado?: string | null;
+  smtp_configurado: boolean;
+}
 // === Supervisión ambiental (todo editable) ================================
 export type AmbientalSeccion = 'informe' | 'autorizacion' | 'arbolado' | 'resarcimiento' | 'avance_estudio' | 'monitoreo';
 export interface AmbientalItem {
@@ -3463,6 +3474,13 @@ export const api = {
   downloadControlCalidadPdf: (pid: string, rid: string) =>
     _downloadFile(`${BASE}/projects/${pid}/control-calidad/${rid}/pdf`, 'control-calidad.pdf', 'No se pudo descargar el PDF'),
   listTrazConcreto: (pid: string) => request<TrazConcreto[]>('GET', `/projects/${pid}/trazabilidad-concreto`),
+  reporteDirGetConfig: (pid: string) => request<ReporteDirectivosConfig>('GET', `/projects/${pid}/reporte-directivos/config`),
+  reporteDirPutConfig: (pid: string, body: Partial<Pick<ReporteDirectivosConfig, 'activo' | 'hora' | 'dias' | 'correos'>>) =>
+    request<ReporteDirectivosConfig>('PUT', `/projects/${pid}/reporte-directivos/config`, body),
+  reporteDirDescargar: (pid: string, fecha?: string) =>
+    _downloadFile(`${BASE}/projects/${pid}/reporte-directivos/pdf${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`, 'reporte-diario.pdf', 'No se pudo generar el PDF'),
+  reporteDirEnviar: (pid: string, fecha?: string) =>
+    request<{ enviados: number; archivo: string }>('POST', `/projects/${pid}/reporte-directivos/enviar${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`),
   createTrazConcreto: (pid: string, body: Partial<Omit<TrazConcreto, 'id' | 'project_id' | 'created_by'>>) =>
     request<TrazConcreto>('POST', `/projects/${pid}/trazabilidad-concreto`, body),
   updateTrazConcreto: (pid: string, rid: string, body: Partial<Omit<TrazConcreto, 'id' | 'project_id' | 'created_by'>>) =>

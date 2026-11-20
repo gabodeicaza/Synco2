@@ -2394,6 +2394,7 @@ async def startup_event():
     await _crear_indice(db.control_calidad, [("project_id", 1), ("fecha", -1)])
     await _crear_indice(db.trazabilidad_concreto, "id", unique=True)
     await _crear_indice(db.trazabilidad_concreto, [("project_id", 1), ("fecha", -1)])
+    await _crear_indice(db.reporte_directivos_config, "project_id", unique=True)
     await _crear_indice(db.estimaciones, "id", unique=True)
     await _crear_indice(db.estimaciones, [("project_id", 1), ("contrato", 1), ("numero", 1)])
     await _crear_indice(db.custom_modules, "id", unique=True)
@@ -2540,6 +2541,8 @@ async def startup_event():
     asyncio.create_task(_dirac_sync_loop())
     # Loop en segundo plano: resumen IA de actividades -> Generales, cada hora.
     asyncio.create_task(_resumen_ia_auto_loop())
+    # Loop en segundo plano: reporte diario en PDF a directivos por correo (hora configurable).
+    asyncio.create_task(_reporte_directivos_loop())
 
     log.info("[startup] Dirac ready")
 
@@ -8404,6 +8407,525 @@ async def importar_traz_concreto(pid: str, file: UploadFile = File(...), user: d
         })
         creados += 1
     return {"creados": creados, "duplicados": duplicados, "omitidas": omitidas, "hojas": hojas}
+
+
+# === REPORTE DIARIO A DIRECTIVOS ===========================================
+# PDF interno de una hoja o dos para los altos mandos: cómo va el proyecto (avance
+# y curva S de Dirac, semáforo), lo que se registró HOY en control de calidad
+# (fotos, colados de la trazabilidad, pruebas), las actividades generales, alertas
+# y pendientes, el clima y fotos del día. Se genera a demanda o se envía solo por
+# correo a la hora configurada por proyecto (loop `_reporte_directivos_loop`).
+REPORTE_DIR_HORA_DEFAULT = "19:00"
+REPORTE_DIR_DIAS = ("lun_vie", "todos")
+REPORTE_DIR_MAX_CORREOS = 30
+REPORTE_DIR_MAX_INTENTOS = 3
+REPORTE_DIR_REINTENTO_MIN = 10
+_REPORTE_DIR_HORA_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_REPORTE_DIR_CORREO_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_REPORTE_DIR_SISTEMA = {"id": "sistema", "name": "Sistema", "role": ROLE_COORD}
+_DIAS_ES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+_MESES_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+
+def _fecha_larga_es(d: date) -> str:
+    return f"{_DIAS_ES[d.weekday()]} {d.day} de {_MESES_ES[d.month - 1]} de {d.year}"
+
+
+class ReporteDirectivosConfigIn(BaseModel):
+    activo: Optional[bool] = None
+    hora: Optional[str] = None  # HH:MM, hora de CDMX
+    dias: Optional[str] = None  # "lun_vie" | "todos"
+    correos: Optional[List[str]] = None
+
+
+def _reporte_dir_config_public(doc: Optional[dict]) -> dict:
+    doc = doc or {}
+    return {
+        "activo": bool(doc.get("activo")),
+        "hora": doc.get("hora") or REPORTE_DIR_HORA_DEFAULT,
+        "dias": doc.get("dias") or "lun_vie",
+        "correos": doc.get("correos") or [],
+        "ultimo_envio_fecha": doc.get("ultimo_envio_fecha"),
+        "ultimo_envio_en": doc.get("ultimo_envio_en"),
+        "ultimo_envio_estado": doc.get("ultimo_envio_estado"),
+        "smtp_configurado": smtp_configurado(),
+    }
+
+
+def _traz_minutos(a: str, b: str) -> Optional[int]:
+    ma, mb = re.match(r"^(\d{1,2}):(\d{2})", a or ""), re.match(r"^(\d{1,2}):(\d{2})", b or "")
+    if not (ma and mb):
+        return None
+    x, y = int(ma.group(1)) * 60 + int(ma.group(2)), int(mb.group(1)) * 60 + int(mb.group(2))
+    return y - x if y >= x else y + 1440 - x
+
+
+def _reporte_dir_num(v) -> float:
+    try:
+        return float(str(v).replace(",", "."))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+async def _reporte_dir_avance(pid: str, project: dict, fecha: date) -> dict:
+    """Avance y curva S: de Dirac si el proyecto está conectado; si no, del plan/ganado propios."""
+    out: dict = {"fuente": None, "resumen": None, "frentes": [], "curva_png": None, "semaforo": None, "alertas": [], "spi": None}
+    data = await _dirac_supervision(pid, project)
+    if data:
+        out["fuente"] = "Dirac"
+        bloques, graficas = _dirac_bloques_avance(data, fecha)
+        if bloques:
+            out["resumen"] = bloques[0].get("text")
+            if len(bloques) > 1:
+                out["frentes"] = bloques[1].get("rows") or []
+        if graficas:
+            out["curva_png"] = graficas[0][2]
+        analisis = _dirac_alertas(data, fecha)
+        out["semaforo"], out["alertas"], out["spi"] = analisis.get("semaforo"), analisis.get("alertas") or [], analisis.get("spi")
+        return out
+    planeado, ganado, _real = await _curva_s_por_mes(pid, "obra")
+    total = sum(planeado.values(), Decimal("0"))
+    if total > 0:
+        out["fuente"] = "SynCo"
+        meses = sorted(set(planeado) | set(ganado))
+        pa = ga = Decimal("0")
+        plan_pct, gan_pct = [], []
+        plan_corte = Decimal("0")
+        for m in meses:
+            pa += planeado.get(m, Decimal("0"))
+            ga += ganado.get(m, Decimal("0"))
+            plan_pct.append(pa / total * 100)
+            gan_pct.append(ga / total * 100)
+            if m <= fecha.isoformat()[:7]:
+                plan_corte = pa
+        gan_total = sum(ganado.values(), Decimal("0"))
+        out["resumen"] = f"AVANCE  ·  PROGRAMADO {_pct_fmt(plan_corte / total * 100)}  ·  REAL {_pct_fmt(gan_total / total * 100)}"
+        etiquetas = [f"{m[5:7]}/{m[2:4]}" for m in meses]
+        out["curva_png"] = _grafica_lineas_png(
+            "Curva S acumulada (% del contrato)", etiquetas,
+            [("Planeado", "#2563EB", plan_pct), ("Ganado", "#16A34A", gan_pct)], lambda v: f"{v:.0f}%", 100.0)
+    return out
+
+
+async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
+    """Reúne todo lo del día. Cada sección falla por separado: un dato que no llega no tumba el PDF."""
+    iso = fecha.isoformat()
+    ini_local = datetime.combine(fecha, datetime.min.time(), tzinfo=MX_TZ)
+    ini, fin = ini_local.astimezone(timezone.utc), (ini_local + timedelta(days=1) - timedelta(microseconds=1)).astimezone(timezone.utc)
+    datos: dict = {"proyecto": project.get("name") or "Proyecto", "fecha": fecha, "errores": []}
+    nodos = {n["id"]: n.get("name") or "" async for n in db.location_nodes.find({"project_id": pid}, {"id": 1, "name": 1})}
+
+    async def seccion(nombre: str, coro):
+        try:
+            return await coro
+        except Exception:  # noqa: BLE001
+            log.exception("[reporte_directivos] sección %s falló (proyecto %s)", nombre, pid)
+            datos["errores"].append(nombre)
+            return None
+
+    async def calidad() -> dict:
+        fotos = await db.control_calidad.find({"project_id": pid, "fecha": iso}, {"foto": 0}).sort("created_at", 1).to_list(length=200)
+        trazs = await db.trazabilidad_concreto.find({"project_id": pid, "fecha": iso}).sort("created_at", 1).to_list(length=200)
+        pruebas = await db.pruebas_calidad.find({"project_id": pid, "fecha": iso}).sort("created_at", 1).to_list(length=200)
+        colados = []
+        for t in trazs:
+            n_ollas = max(len(t.get("remisiones") or []), len(t.get("vol_arribo") or []))
+            durs = [d for d in (_traz_minutos(a, b) for a, b in zip(t.get("hora_salida") or [], t.get("hora_termino") or [])) if d is not None]
+            colados.append({
+                "tipo": TRAZ_CONCRETO_TIPOS.get(t.get("tipo"), ""), "lugar": " — ".join(x for x in (t.get("ubicacion"), t.get("tipo_elemento"), t.get("elemento")) if x),
+                "m3": _reporte_dir_num(t.get("vol_total")), "ollas": n_ollas, "dur_max": max(durs) if durs else None,
+                "cumplimiento": t.get("cumplimiento") or "", "observaciones": t.get("observaciones") or "",
+            })
+        return {
+            "fotos": [{
+                "thumb": f.get("thumb"), "descripcion": f.get("descripcion") or "", "pie": f.get("pie") or "",
+                "frente": nodos.get(f.get("node_id")) or f.get("grupo") or "General", "pdf": bool((f.get("pdf") or {}).get("path")),
+            } for f in fotos],
+            "colados": colados,
+            "pruebas": [{
+                "frente": nodos.get(p.get("node_id")) or p.get("frente") or "", "elemento": p.get("elemento") or "",
+                "tipo": p.get("tipo") or "", "muestra": p.get("muestra_no") or "", "obs": p.get("observaciones") or "",
+            } for p in pruebas],
+        }
+
+    async def actividades() -> list:
+        items = _quitar_emoji_deep(await _actividades_generales_core(
+            pid, None, {"$gte": ini, "$lte": fin}, _REPORTE_DIR_SISTEMA, incluir_ocultas=False, ia_inicio_dentro=True))
+        return [{"frente": i.get("node_name") or i.get("area_name") or "General", "texto": (i.get("texto") or "").strip()}
+                for i in items if (i.get("texto") or "").strip()]
+
+    async def pendientes() -> dict:
+        abiertos = await db.pendientes_generales.find({"project_id": pid, "resuelto": {"$ne": True}}).to_list(length=1000)
+        resueltos_hoy = 0
+        async for r in db.pendientes_generales.find({"project_id": pid, "resuelto": True}):
+            if _pendiente_resuelto_en(r, ini, fin):
+                resueltos_hoy += 1
+        abiertos.sort(key=lambda r: (0 if r.get("dirac_clave") else 1, r.get("orden") or 0))
+        return {"abiertos": len(abiertos), "resueltos_hoy": resueltos_hoy,
+                "lista": [{"titulo": (r.get("titulo") or "")[:200], "contrato": r.get("contrato") or ""} for r in abiertos[:8]]}
+
+    async def clima() -> Optional[dict]:
+        logs = await db.weather_logs.find({"project_id": pid, "fecha_cdmx": iso}).to_list(length=500)
+        def serie(k):
+            return [float(x[k]) for x in logs if x.get(k) is not None]
+        t, w, p = serie("temperature_c"), serie("wind_kmh"), serie("precipitation_mm")
+        if not (t or w or p):
+            return None
+        return {"tmax": max(t) if t else None, "tmin": min(t) if t else None, "viento": max(w) if w else None, "lluvia": max(p) if p else None}
+
+    datos["avance"] = await seccion("avance", _reporte_dir_avance(pid, project, fecha))
+    datos["calidad"] = await seccion("control de calidad", calidad())
+    datos["actividades"] = await seccion("actividades", actividades())
+    datos["pendientes"] = await seccion("pendientes", pendientes())
+    datos["clima"] = await seccion("clima", clima())
+    return datos
+
+
+def _reporte_dir_pdf(d: dict) -> bytes:
+    """PDF A4 vertical con el resumen del día. Bloqueante (reportlab/PIL): llamar con asyncio.to_thread."""
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.units import cm
+    from reportlab.lib.colors import HexColor, white
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.utils import ImageReader
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, CondPageBreak
+    from xml.sax.saxutils import escape
+
+    AZUL, GRIS, LINEA = HexColor("#1E40AF"), HexColor("#64748B"), HexColor("#E2E8F0")
+    W = A4[0] - 3 * cm
+    base = ParagraphStyle("b", fontName="Roboto", fontSize=9, leading=12, textColor=HexColor("#0F172A"))
+    chico = ParagraphStyle("c", parent=base, fontSize=7.5, leading=10, textColor=GRIS)
+    h2 = ParagraphStyle("h2", parent=base, fontName="Roboto-Bold", fontSize=11, textColor=AZUL, spaceBefore=10, spaceAfter=4, keepWithNext=1)
+    negrita = ParagraphStyle("n", parent=base, fontName="Roboto-Bold")
+    P = lambda t, s=base: Paragraph(escape(str(t)).replace("\n", "<br/>"), s)  # noqa: E731
+
+    def tabla(filas, anchos, cabecera=True):
+        t = Table(filas, colWidths=[a * W for a in anchos], repeatRows=1 if cabecera else 0)
+        est = [("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+               ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+               ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
+        if cabecera:
+            est += [("BACKGROUND", (0, 0), (-1, 0), HexColor("#EFF6FF"))]
+        t.setStyle(TableStyle(est))
+        return t
+
+    def vacio(texto):
+        return Paragraph(f"<i>{escape(texto)}</i>", chico)
+
+    story = []
+    banda = Table([[P("REPORTE DIARIO DE AVANCE", ParagraphStyle("t", parent=base, fontName="Roboto-Bold", fontSize=16, leading=19, textColor=white))],
+                   [P(d["proyecto"], ParagraphStyle("p", parent=base, fontSize=10, textColor=white))],
+                   [P(_fecha_larga_es(d["fecha"]).capitalize(), ParagraphStyle("f", parent=base, fontName="Roboto-Bold", fontSize=11, textColor=white))]],
+                  colWidths=[W])
+    banda.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), AZUL), ("LEFTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+    story += [banda, Spacer(1, 6)]
+
+    # --- Avance ---
+    story += [CondPageBreak(3.5 * cm), Paragraph("1. Avance del proyecto", h2)]
+    av = d.get("avance")
+    if av and (av.get("resumen") or av.get("curva_png")):
+        if av.get("resumen"):
+            sem = {"verde": ("#047857", "EN TIEMPO"), "amarillo": ("#B45309", "ATENCIÓN"), "rojo": ("#B91C1C", "EN RIESGO")}.get(av.get("semaforo") or "")
+            fila = [P(av["resumen"], negrita)]
+            anchos = [1.0]
+            if sem:
+                fila.append(Paragraph(f'<font color="{sem[0]}"><b>{sem[1]}</b></font>' + (f" · SPI {float(av['spi']):.2f}" if av.get("spi") not in (None, "") else ""), base))
+                anchos = [0.68, 0.32]
+            story.append(tabla([fila], anchos, cabecera=False))
+        if av.get("curva_png"):
+            ir = ImageReader(io.BytesIO(av["curva_png"]))
+            iw, ih = ir.getSize()
+            story += [Spacer(1, 4), Image(io.BytesIO(av["curva_png"]), width=W, height=W * ih / iw),
+                      Paragraph(f"Curva S programado vs real. Fuente: {escape(av.get('fuente') or '')}.", chico)]
+        if av.get("frentes"):
+            filas = [[P(h, negrita) for h in ("N°", "Frente", "Avance físico", "Avance financiero")]]
+            for r in av["frentes"]:
+                filas.append([P(r[0]), P(r[1]), P(r[2]), P(r[3])])
+            story += [Spacer(1, 4), tabla(filas, [0.07, 0.55, 0.19, 0.19])]
+    else:
+        story.append(vacio("Sin datos de avance: el proyecto no está conectado a Dirac ni tiene curva programada."))
+
+    # --- Alertas y pendientes ---
+    story += [CondPageBreak(3.5 * cm), Paragraph("2. Alertas y pendientes", h2)]
+    alertas = [a for a in ((av or {}).get("alertas") or []) if a.get("nivel") in ("rojo", "amarillo")][:6]
+    pend = d.get("pendientes")
+    if alertas:
+        for a in alertas:
+            color = "#B91C1C" if a["nivel"] == "rojo" else "#B45309"
+            story.append(Paragraph(f'<font color="{color}"><b>•</b></font> {escape(str(a.get("texto") or ""))}', base))
+    if pend:
+        story.append(Paragraph(f"<b>{pend['abiertos']}</b> pendiente(s) abiertos · <b>{pend['resueltos_hoy']}</b> resuelto(s) hoy.", base))
+        for r in pend["lista"]:
+            story.append(Paragraph(f"• {escape(r['titulo'])}", chico))
+    if not alertas and not (pend and pend["abiertos"]):
+        story.append(vacio("Sin alertas ni pendientes abiertos."))
+
+    # --- Control de calidad ---
+    story += [CondPageBreak(3.5 * cm), Paragraph("3. Control de calidad del día", h2)]
+    cal = d.get("calidad")
+    if cal and (cal["fotos"] or cal["colados"] or cal["pruebas"]):
+        if cal["colados"]:
+            m3, ollas = sum(c["m3"] for c in cal["colados"]), sum(c["ollas"] for c in cal["colados"])
+            story.append(Paragraph(f"<b>Colados:</b> {len(cal['colados'])} · {m3:g} m³ · {ollas} olla(s).", base))
+            filas = [[P(h, negrita) for h in ("Tipo", "Ubicación / elemento", "m³", "Ollas", "Tiempo máx.", "Cumple")]]
+            for c in cal["colados"]:
+                dur = "" if c["dur_max"] is None else f"{c['dur_max'] // 60} h {c['dur_max'] % 60:02d} min"
+                filas.append([P(c["tipo"]), P(c["lugar"] or "—"), P(f"{c['m3']:g}"), P(c["ollas"]), Paragraph((f'<font color="#B45309"><b>{escape(dur)} (!)</b></font>' if (c["dur_max"] or 0) > 150 else escape(dur)), base), P(c["cumplimiento"] or "—")])
+            story += [Spacer(1, 3), tabla(filas, [0.13, 0.40, 0.08, 0.08, 0.17, 0.14])]
+            for c in cal["colados"]:
+                if c["observaciones"]:
+                    story.append(Paragraph(f"<b>Obs.</b> {escape(c['observaciones'])}", chico))
+        if cal["pruebas"]:
+            story.append(Spacer(1, 4))
+            story.append(Paragraph(f"<b>Pruebas de calidad:</b> {len(cal['pruebas'])}.", base))
+            filas = [[P(h, negrita) for h in ("Frente", "Elemento", "Tipo", "Muestra", "Observaciones")]]
+            for p in cal["pruebas"][:15]:
+                filas.append([P(p["frente"]), P(p["elemento"]), P(p["tipo"]), P(p["muestra"]), P(p["obs"])])
+            story.append(tabla(filas, [0.2, 0.2, 0.18, 0.12, 0.30]))
+        if cal["fotos"]:
+            story.append(Spacer(1, 4))
+            n_pdf = sum(1 for f in cal["fotos"] if f["pdf"])
+            story.append(Paragraph(f"<b>Registro fotográfico:</b> {len(cal['fotos'])} registro(s)" + (f" · {n_pdf} con PDF adjunto" if n_pdf else "") + ".", base))
+            for f in cal["fotos"][:10]:
+                txt = " · ".join(x for x in (f["frente"], f["descripcion"], f["pie"]) if x)
+                story.append(Paragraph(f"• {escape(txt)}", chico))
+    else:
+        story.append(vacio("Sin registros de control de calidad hoy."))
+
+    # --- Actividades ---
+    story += [CondPageBreak(3.5 * cm), Paragraph("4. Actividades generales del día", h2)]
+    acts = d.get("actividades") or []
+    if acts:
+        por_frente: dict = {}
+        for a in acts:
+            por_frente.setdefault(a["frente"], []).append(a["texto"])
+        total = 0
+        for frente, textos in por_frente.items():
+            bloque = [Paragraph(escape(frente), negrita)]
+            for t in textos:
+                if total >= 40:
+                    break
+                bloque.append(Paragraph(f"• {escape(t[:400])}", base))
+                total += 1
+            story.append(KeepTogether(bloque))
+            if total >= 40:
+                story.append(Paragraph(f"…y {len(acts) - total} actividad(es) más en la app.", chico))
+                break
+    else:
+        story.append(vacio("Sin actividades registradas hoy."))
+
+    # --- Clima ---
+    story += [CondPageBreak(3.5 * cm), Paragraph("5. Clima", h2)]
+    cl = d.get("clima")
+    if cl:
+        partes = []
+        if cl["tmax"] is not None:
+            partes.append(f"Temperatura {cl['tmin']:.0f}–{cl['tmax']:.0f} °C")
+        if cl["lluvia"] is not None:
+            partes.append(f"Precipitación máx. {cl['lluvia']:g} mm")
+        if cl["viento"] is not None:
+            partes.append(f"Viento máx. {cl['viento']:g} km/h")
+        story.append(P(" · ".join(partes)))
+    else:
+        story.append(vacio("Sin capturas de clima hoy."))
+
+    # --- Fotos ---
+    fotos = [f for f in ((cal or {}).get("fotos") or []) if f.get("thumb")][:6]
+    if fotos:
+        story += [CondPageBreak(3.5 * cm), Paragraph("6. Fotos del día", h2)]
+        celdas = []
+        for f in fotos:
+            try:
+                raw = base64.b64decode(f["thumb"])
+                ir = ImageReader(io.BytesIO(raw))
+                iw, ih = ir.getSize()
+                ancho = W / 3 - 10
+                celdas.append([Image(io.BytesIO(raw), width=ancho, height=min(ancho * ih / iw, 5.5 * cm)), Paragraph(escape((f["pie"] or f["descripcion"] or f["frente"])[:90]), chico)])
+            except Exception:  # noqa: BLE001
+                continue
+        for i in range(0, len(celdas), 3):
+            fila = celdas[i:i + 3]
+            fila += [[""] for _ in range(3 - len(fila))]
+            t = Table([[c[0] for c in fila], [c[1] if len(c) > 1 else "" for c in fila]], colWidths=[W / 3] * 3)
+            t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2)]))
+            story.append(t)
+
+    if d.get("errores"):
+        story += [Spacer(1, 8), Paragraph("Algunas secciones no se pudieron generar: " + ", ".join(d["errores"]) + ".", chico)]
+
+    def pie(canvas, doc):
+        canvas.saveState()
+        canvas.setFont("Roboto", 7)
+        canvas.setFillColor(GRIS)
+        canvas.drawString(1.5 * cm, 1 * cm, "Documento interno · Dirac · generado automáticamente por SynCo")
+        canvas.drawRightString(A4[0] - 1.5 * cm, 1 * cm, f"Página {doc.page}")
+        canvas.restoreState()
+
+    buf = io.BytesIO()
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=1.5 * cm, rightMargin=1.5 * cm, topMargin=1.5 * cm, bottomMargin=1.7 * cm,
+                      title=f"Reporte diario {d['fecha'].isoformat()}").build(story, onFirstPage=pie, onLaterPages=pie)
+    return buf.getvalue()
+
+
+def _enviar_smtp_adjunto_sync(destinos: List[str], asunto: str, cuerpo: str, adjunto: bytes, nombre: str) -> None:
+    from email.message import EmailMessage
+
+    host = os.environ["SMTP_HOST"]
+    port = int(os.environ.get("SMTP_PORT", "587"))
+    remitente = os.environ.get("SMTP_FROM") or os.environ.get("SMTP_USER") or SUPPORT_EMAIL
+    msg = EmailMessage()
+    msg["Subject"] = asunto
+    msg["From"] = remitente
+    msg["To"] = remitente  # los directivos van en copia oculta: no se ven entre sí
+    msg.set_content(cuerpo)
+    msg.add_attachment(adjunto, maintype="application", subtype="pdf", filename=nombre)
+    if port == 465:
+        server = smtplib.SMTP_SSL(host, port, timeout=30)
+    else:
+        server = smtplib.SMTP(host, port, timeout=30)
+        if os.environ.get("SMTP_STARTTLS", "1") != "0":
+            server.starttls()
+    try:
+        if os.environ.get("SMTP_USER"):
+            server.login(os.environ["SMTP_USER"], os.environ.get("SMTP_PASSWORD", ""))
+        server.send_message(msg, to_addrs=destinos)
+    finally:
+        server.quit()
+
+
+def _fecha_cdmx_hoy() -> date:
+    return datetime.now(timezone.utc).astimezone(MX_TZ).date()
+
+
+async def _reporte_dir_generar(pid: str, project: dict, fecha: date) -> bytes:
+    datos = await _reporte_dir_datos(pid, project, fecha)
+    return await asyncio.to_thread(_reporte_dir_pdf, datos)
+
+
+async def _reporte_dir_enviar(pid: str, project: dict, cfg: dict, fecha: date) -> dict:
+    """Genera y envía el PDF. Levanta excepción si no se pudo; el llamador decide qué hacer."""
+    correos = cfg.get("correos") or []
+    if not correos:
+        raise ValueError("No hay correos configurados")
+    if not smtp_configurado():
+        raise ValueError("El servidor de correo no está configurado (SMTP_HOST)")
+    pdf = await _reporte_dir_generar(pid, project, fecha)
+    nombre_proy = _safe_filename(project.get("name") or "proyecto")
+    archivo = f"Reporte-diario-{nombre_proy}-{fecha.isoformat()}.pdf"
+    asunto = f"Reporte diario · {project.get('name') or 'Proyecto'} · {fecha.strftime('%d/%m/%Y')}"
+    cuerpo = (f"Reporte diario de avance del {_fecha_larga_es(fecha)}.\n\n"
+              "Se adjunta el resumen del día: avance y curva S, control de calidad, actividades, alertas y clima.\n\n"
+              "Documento interno. Generado automáticamente por SynCo.")
+    await asyncio.to_thread(_enviar_smtp_adjunto_sync, correos, asunto, cuerpo, pdf, archivo)
+    return {"enviados": len(correos), "archivo": archivo}
+
+
+@api.get("/projects/{pid}/reporte-directivos/config")
+async def get_reporte_dir_config(pid: str, user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
+    await ensure_project_access(user, pid)
+    return _reporte_dir_config_public(await db.reporte_directivos_config.find_one({"project_id": pid}))
+
+
+@api.put("/projects/{pid}/reporte-directivos/config")
+async def put_reporte_dir_config(pid: str, body: ReporteDirectivosConfigIn, user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
+    await ensure_project_access(user, pid)
+    upd: dict = {}
+    if body.hora is not None:
+        if not _REPORTE_DIR_HORA_RE.match(body.hora.strip()):
+            raise HTTPException(400, "La hora debe ser HH:MM (24 horas), por ejemplo 19:00")
+        upd["hora"] = body.hora.strip()
+    if body.dias is not None:
+        if body.dias not in REPORTE_DIR_DIAS:
+            raise HTTPException(400, "dias debe ser 'lun_vie' o 'todos'")
+        upd["dias"] = body.dias
+    if body.correos is not None:
+        limpios: List[str] = []
+        for c in body.correos:
+            c = (c or "").strip().lower()
+            if not c:
+                continue
+            if not _REPORTE_DIR_CORREO_RE.match(c) or len(c) > 200:
+                raise HTTPException(400, f"Correo inválido: {c}")
+            if c not in limpios:
+                limpios.append(c)
+        if len(limpios) > REPORTE_DIR_MAX_CORREOS:
+            raise HTTPException(400, f"Máximo {REPORTE_DIR_MAX_CORREOS} correos")
+        upd["correos"] = limpios
+    if body.activo is not None:
+        upd["activo"] = body.activo
+    actual = await db.reporte_directivos_config.find_one({"project_id": pid}) or {}
+    if upd.get("activo") and not (upd.get("correos", actual.get("correos"))):
+        raise HTTPException(400, "Agrega al menos un correo antes de activar el envío automático")
+    if upd:
+        upd["updated_at"] = datetime.now(timezone.utc)
+        await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": upd, "$setOnInsert": {"project_id": pid}}, upsert=True)
+    return _reporte_dir_config_public(await db.reporte_directivos_config.find_one({"project_id": pid}))
+
+
+@api.get("/projects/{pid}/reporte-directivos/pdf")
+async def descargar_reporte_dir(pid: str, fecha: Optional[str] = None, user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
+    """Descarga el PDF del día (por defecto hoy, hora CDMX) sin enviarlo."""
+    project = await ensure_project_access(user, pid)
+    dia = _fecha_flexible(fecha) if fecha else _fecha_cdmx_hoy()
+    pdf = await _reporte_dir_generar(pid, project, dia)
+    nombre = f"Reporte-diario-{_safe_filename(project.get('name') or 'proyecto')}-{dia.isoformat()}.pdf"
+    return StreamingResponse(io.BytesIO(pdf), media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
+@api.post("/projects/{pid}/reporte-directivos/enviar")
+async def enviar_reporte_dir_ahora(pid: str, fecha: Optional[str] = None, user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
+    """Envío inmediato a los correos configurados (sirve para probar). No cuenta como el envío automático del día."""
+    project = await ensure_project_access(user, pid)
+    cfg = await db.reporte_directivos_config.find_one({"project_id": pid}) or {}
+    dia = _fecha_flexible(fecha) if fecha else _fecha_cdmx_hoy()
+    try:
+        return await _reporte_dir_enviar(pid, project, cfg, dia)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        log.exception("[reporte_directivos] envío manual falló (proyecto %s)", pid)
+        raise HTTPException(502, f"No se pudo enviar el correo ({type(e).__name__})")
+
+
+async def _reporte_directivos_loop() -> None:
+    """Cada minuto revisa los proyectos con envío activo: a la hora configurada (CDMX) manda el PDF
+    una vez al día. Si falla reintenta cada REPORTE_DIR_REINTENTO_MIN min, hasta REPORTE_DIR_MAX_INTENTOS."""
+    await asyncio.sleep(60)
+    while True:
+        try:
+            ahora = datetime.now(timezone.utc)
+            local = ahora.astimezone(MX_TZ)
+            hoy = local.date().isoformat()
+            async for cfg in db.reporte_directivos_config.find({"activo": True}):
+                hora = cfg.get("hora") or REPORTE_DIR_HORA_DEFAULT
+                if local.strftime("%H:%M") < hora or cfg.get("ultimo_envio_fecha") == hoy:
+                    continue
+                if (cfg.get("dias") or "lun_vie") == "lun_vie" and local.weekday() >= 5:
+                    continue
+                if cfg.get("intento_fecha") == hoy:
+                    previo = cfg.get("intento_en")
+                    if previo and previo.tzinfo is None:
+                        previo = previo.replace(tzinfo=timezone.utc)
+                    if (cfg.get("intentos") or 0) >= REPORTE_DIR_MAX_INTENTOS or (previo and ahora - previo < timedelta(minutes=REPORTE_DIR_REINTENTO_MIN)):
+                        continue
+                pid = cfg["project_id"]
+                intentos = (cfg.get("intentos") or 0) + 1 if cfg.get("intento_fecha") == hoy else 1
+                await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": {"intento_fecha": hoy, "intentos": intentos, "intento_en": ahora}})
+                try:
+                    project = await db.projects.find_one({"id": pid})
+                    if not project or project.get("archived"):
+                        continue
+                    r = await _reporte_dir_enviar(pid, project, cfg, local.date())
+                    await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": {
+                        "ultimo_envio_fecha": hoy, "ultimo_envio_en": datetime.now(timezone.utc), "ultimo_envio_estado": f"Enviado a {r['enviados']} correo(s)"}})
+                    log.info("[reporte_directivos] %s: enviado a %d correo(s)", project.get("name") or pid, r["enviados"])
+                except Exception as e:  # noqa: BLE001
+                    log.exception("[reporte_directivos] envío falló (proyecto %s, intento %d)", pid, intentos)
+                    await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": {
+                        "ultimo_envio_estado": f"Falló (intento {intentos}/{REPORTE_DIR_MAX_INTENTOS}): {str(e)[:150] if isinstance(e, ValueError) else type(e).__name__}"}})
+        except Exception:  # noqa: BLE001
+            log.exception("[reporte_directivos] error en la iteración")
+        await asyncio.sleep(60)
 
 
 # === SUPERVISIÓN AMBIENTAL =================================================

@@ -1537,6 +1537,15 @@ export default function ProjectDetailScreen() {
                   onPress={() => router.push({ pathname: '/(coord)/projects/[id]/informe-supervision' as any, params: { id: pid } })}
                 />
               </View>
+              {/* Reporte diario en PDF para directivos: avance, curva S, calidad y actividades del día. */}
+              <View style={{ marginBottom: spacing.md }}>
+                <ActionTile
+                  icon="mail-outline"
+                  title="Reporte diario a directivos"
+                  subtitle="PDF con el avance, la curva S y lo registrado hoy; se envía por correo a la hora que elijas"
+                  onPress={() => router.push({ pathname: '/(coord)/projects/[id]/reporte-directivos' as any, params: { id: pid } })}
+                />
+              </View>
               {/* Trazabilidad: hub con todo lo que existe (categorías, documentos,
                   estatus y archivos). Va hasta arriba de Operación. */}
               <View style={{ marginBottom: spacing.md }}>
