@@ -2376,6 +2376,8 @@ async def startup_event():
     await _crear_indice(db.pruebas_calidad, [("project_id", 1), ("fecha", -1)])
     await _crear_indice(db.control_calidad, "id", unique=True)
     await _crear_indice(db.control_calidad, [("project_id", 1), ("fecha", -1)])
+    await _crear_indice(db.trazabilidad_concreto, "id", unique=True)
+    await _crear_indice(db.trazabilidad_concreto, [("project_id", 1), ("fecha", -1)])
     await _crear_indice(db.estimaciones, "id", unique=True)
     await _crear_indice(db.estimaciones, [("project_id", 1), ("contrato", 1), ("numero", 1)])
     await _crear_indice(db.custom_modules, "id", unique=True)
@@ -7905,7 +7907,7 @@ CONTROL_CALIDAD_ENCABEZADO = "ACTIVIDADES DE CONTROL DE CALIDAD"
 
 
 class ControlCalidadIn(BaseModel):
-    image: str  # base64 / data URL
+    image: Optional[str] = None  # base64 / data URL (puede faltar si se adjunta un PDF)
     node_id: Optional[str] = None
     grupo: Optional[str] = None
     descripcion: Optional[str] = None  # texto sobre la foto
@@ -7928,7 +7930,9 @@ _CONTROL_CALIDAD_TEXTOS = ("grupo", "descripcion", "pie")
 
 
 def _control_calidad_public(doc: dict, *, with_image: bool) -> dict:
-    out = {k: v for k, v in doc.items() if k not in ("_id", "foto", "thumb")}
+    out = {k: v for k, v in doc.items() if k not in ("_id", "foto", "thumb", "pdf")}
+    pdf = doc.get("pdf") or {}
+    out["pdf_nombre"] = pdf.get("nombre") if pdf.get("path") else None
     if with_image:
         out["foto"] = doc.get("foto")
     else:
@@ -7997,8 +8001,10 @@ async def create_control_calidad(pid: str, body: ControlCalidadIn, user: dict = 
     project = await ensure_project_access(user, pid)
     _ensure_modulo_activo(project, "control_calidad")
     await _validate_node_in_project(pid, body.node_id)
-    foto = await asyncio.to_thread(_normalize_photo_b64, body.image)
-    thumb = await asyncio.to_thread(_compress_image_b64, foto)
+    foto = thumb = None
+    if body.image:
+        foto = await asyncio.to_thread(_normalize_photo_b64, body.image)
+        thumb = await asyncio.to_thread(_compress_image_b64, foto)
     now = datetime.now(timezone.utc)
     doc = {
         "id": str(uuid.uuid4()), "project_id": pid, "node_id": body.node_id or None,
@@ -8046,13 +8052,237 @@ async def delete_control_calidad(pid: str, rid: str, user: dict = Depends(curren
     """Coordinador/Sub-Coordinador borran cualquiera; el resto solo lo suyo."""
     _assert_write_allowed(user)
     await ensure_project_access(user, pid)
-    doc = await db.control_calidad.find_one({"id": rid, "project_id": pid}, {"created_by": 1})
+    doc = await db.control_calidad.find_one({"id": rid, "project_id": pid}, {"created_by": 1, "pdf": 1})
     if not doc:
         raise HTTPException(404, "Registro no existe")
     if user.get("role") not in (ROLE_COORD, ROLE_SUB) and doc.get("created_by") != user["id"]:
         raise HTTPException(403, "Solo puedes eliminar los registros que tú capturaste")
     await db.control_calidad.delete_one({"id": rid, "project_id": pid})
+    _control_calidad_borrar_pdf(doc)
     return {"ok": True}
+
+
+def _control_calidad_borrar_pdf(doc: dict) -> None:
+    ruta = (doc.get("pdf") or {}).get("path")
+    if ruta and Path(ruta).exists():
+        try:
+            Path(ruta).unlink()
+        except OSError:
+            log.warning("[control_calidad] no se pudo borrar el PDF %s", ruta)
+
+
+@api.post("/projects/{pid}/control-calidad/{rid}/pdf")
+async def upload_control_calidad_pdf(pid: str, rid: str, file: UploadFile = File(...), user: dict = Depends(current_user)):
+    """Adjunta (o reemplaza) el PDF del registro. Mismos permisos que editarlo."""
+    _assert_write_allowed(user)
+    project = await ensure_project_access(user, pid)
+    _ensure_modulo_activo(project, "control_calidad")
+    doc = await db.control_calidad.find_one({"id": rid, "project_id": pid}, {"pdf": 1})
+    if not doc:
+        raise HTTPException(404, "Registro no existe")
+    orig = file.filename or "documento.pdf"
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Archivo vacío")
+    if len(raw) > _MAX_FILE_BYTES:
+        raise HTTPException(413, f"Archivo demasiado grande. Máx {_MAX_FILE_BYTES // 1024 // 1024} MB.")
+    if Path(orig).suffix.lower() != ".pdf" or not raw.lstrip()[:5] == b"%PDF-":
+        raise HTTPException(400, "El archivo debe ser un PDF")
+    carpeta = UPLOADS_DIR / pid / "control_calidad"
+    carpeta.mkdir(parents=True, exist_ok=True)
+    destino = carpeta / f"{rid}__{uuid.uuid4().hex[:8]}.pdf"
+    destino.write_bytes(raw)
+    pdf = {"nombre": _safe_filename(orig), "size": len(raw), "path": str(destino),
+           "subido_por": user.get("name"), "subido_en": datetime.now(timezone.utc).isoformat()}
+    await db.control_calidad.update_one({"id": rid}, {"$set": {"pdf": pdf, "updated_at": datetime.now(timezone.utc)}})
+    _control_calidad_borrar_pdf(doc)  # reemplazo: solo el binario anterior de este registro
+    return {"nombre": pdf["nombre"], "size": pdf["size"]}
+
+
+@api.get("/projects/{pid}/control-calidad/{rid}/pdf")
+async def download_control_calidad_pdf(pid: str, rid: str, user: dict = Depends(current_user)):
+    await ensure_project_access(user, pid)
+    doc = await db.control_calidad.find_one({"id": rid, "project_id": pid}, {"pdf": 1})
+    pdf = (doc or {}).get("pdf") or {}
+    ruta = Path(pdf.get("path") or "")
+    if not pdf or not ruta.exists():
+        raise HTTPException(404, "El registro no tiene PDF adjunto")
+    return FileResponse(path=str(ruta), media_type="application/pdf", filename=pdf.get("nombre") or "documento.pdf")
+
+
+@api.delete("/projects/{pid}/control-calidad/{rid}/pdf")
+async def delete_control_calidad_pdf(pid: str, rid: str, user: dict = Depends(current_user)):
+    _assert_write_allowed(user)
+    await ensure_project_access(user, pid)
+    doc = await db.control_calidad.find_one({"id": rid, "project_id": pid}, {"pdf": 1, "foto": 1})
+    if not doc:
+        raise HTTPException(404, "Registro no existe")
+    if not doc.get("foto"):
+        raise HTTPException(400, "El registro quedaría sin foto ni PDF. Elimina el registro completo.")
+    await db.control_calidad.update_one({"id": rid}, {"$unset": {"pdf": ""}, "$set": {"updated_at": datetime.now(timezone.utc)}})
+    _control_calidad_borrar_pdf(doc)
+    return {"ok": True}
+
+
+# === TRAZABILIDAD DE CONCRETO FRESCO (DIR-CAL-008) =========================
+# Registro de control y contraste de concreto fresco: una fila por colado con
+# las ollas (remisión, unidad, horarios) y los resultados de contratista y
+# supervisión. Se alimenta importando el Excel DIR-CAL-008 (una hoja por tipo).
+TRAZ_CONCRETO_TIPOS = {
+    "concreto": "Concreto fresco", "relleno_fluido": "Relleno fluido", "mr": "Módulo de ruptura", "plantilla": "Plantilla",
+}
+_TRAZ_ENC_COLS = {  # fila 8 del formato
+    "cia_premezcladora": "A", "planta": "B", "clave_producto": "D", "resistencia": "E", "edad": "G",
+    "tolerancia_temp": "H", "masa_unitaria_req": "I", "rev_req": "J", "aire_req": "K",
+    "lab_contratista": "L", "lab_supervision": "N", "normativa": "O", "estacion": "S",
+    "edades_ensaye": "T", "periodo": "U", "clave_documento": "X",
+}
+_TRAZ_LISTAS = {  # columnas con una entrada por olla (varias en una misma celda)
+    "vol_arribo": "E", "remisiones": "G", "unidades": "H", "hora_salida": "I", "hora_llegada": "J",
+    "hora_inicio": "K", "hora_termino": "L",
+}
+_TRAZ_RESULTADOS = {  # contratista (M-R) y supervisión (S-X)
+    "contratista": {"rev": "M", "temp": "N", "masa": "O", "aire": "P", "informe": "Q", "muestra": "R"},
+    "supervision": {"rev": "S", "temp": "T", "masa": "U", "aire": "V", "informe": "W", "muestra": "X"},
+}
+
+
+def _traz_celda(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%H:%M") if v.year <= 1900 else v.date().isoformat()
+    if hasattr(v, "hour") and not hasattr(v, "year"):  # datetime.time
+        return v.strftime("%H:%M")
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v).strip()
+
+
+def _traz_lista(v) -> List[str]:
+    """Una celda con varias ollas separadas por espacios largos / saltos de línea."""
+    txt = _traz_celda(v)
+    return [x.strip() for x in re.split(r"\s{2,}|\n", txt) if x.strip()]
+
+
+def _traz_parse_hoja(ws, tipo: str) -> List[dict]:
+    """Filas de datos de una hoja del DIR-CAL-008 (encabezado en fila 8, datos desde la 14)."""
+    enc = {k: _traz_celda(ws[f"{c}8"].value) for k, c in _TRAZ_ENC_COLS.items()}
+    enc = {k: v for k, v in enc.items() if v}
+    filas = []
+    for r in range(14, ws.max_row + 1):
+        if "TOTAL" in _traz_celda(ws[f"D{r}"].value).upper() or _traz_celda(ws[f"A{r}"].value).lower().startswith("observaciones"):
+            break
+        ubic, tel, elem = (_traz_celda(ws[f"{c}{r}"].value) for c in "ABC")
+        fecha_raw = ws[f"D{r}"].value
+        if not (ubic or tel or elem or fecha_raw):
+            continue
+        reg = {"tipo": tipo, "enc": enc, "ubicacion": ubic, "tipo_elemento": tel, "elemento": elem,
+               "vol_total": _traz_celda(ws[f"F{r}"].value)}
+        reg["_fecha_raw"] = fecha_raw
+        for k, c in _TRAZ_LISTAS.items():
+            reg[k] = _traz_lista(ws[f"{c}{r}"].value)
+        for grupo, cols in _TRAZ_RESULTADOS.items():
+            reg[grupo] = {k: _traz_lista(ws[f"{c}{r}"].value) for k, c in cols.items()}
+        reg["cumplimiento"] = _traz_celda(ws[f"Y{r}"].value)
+        reg["observaciones"] = _traz_celda(ws[f"Z{r}"].value)
+        filas.append(reg)
+    return filas
+
+
+def _traz_tipo_de_hoja(nombre: str) -> Optional[str]:
+    n = nombre.upper()
+    if "RELLENO" in n:
+        return "relleno_fluido"
+    if "PLANTILLA" in n:
+        return "plantilla"
+    if "MR" in n.split():
+        return "mr"
+    if "CONCRETO" in n or "CONTRASTE" in n:
+        return "concreto"
+    return None
+
+
+def _traz_public(doc: dict) -> dict:
+    return {k: v for k, v in doc.items() if k != "_id"}
+
+
+@api.get("/projects/{pid}/trazabilidad-concreto")
+async def list_traz_concreto(pid: str, tipo: Optional[str] = None, user: dict = Depends(current_user)):
+    await ensure_project_access(user, pid)
+    q: dict = {"project_id": pid}
+    if tipo:
+        q["tipo"] = tipo
+    items = await db.trazabilidad_concreto.find(q).sort([("fecha", -1), ("created_at", -1)]).to_list(length=3000)
+    return [_traz_public(d) for d in items]
+
+
+@api.delete("/projects/{pid}/trazabilidad-concreto/{rid}")
+async def delete_traz_concreto(pid: str, rid: str, user: dict = Depends(current_user)):
+    _assert_write_allowed(user)
+    await ensure_project_access(user, pid)
+    doc = await db.trazabilidad_concreto.find_one({"id": rid, "project_id": pid}, {"created_by": 1})
+    if not doc:
+        raise HTTPException(404, "Registro no existe")
+    if user.get("role") not in (ROLE_COORD, ROLE_SUB) and doc.get("created_by") != user["id"]:
+        raise HTTPException(403, "Solo puedes eliminar los registros que tú capturaste")
+    await db.trazabilidad_concreto.delete_one({"id": rid, "project_id": pid})
+    return {"ok": True}
+
+
+@api.post("/projects/{pid}/trazabilidad-concreto/importar")
+async def importar_traz_concreto(pid: str, file: UploadFile = File(...), user: dict = Depends(current_user)):
+    """Importa el Excel DIR-CAL-008. Idempotente: un colado ya importado (mismo tipo,
+    fecha, ubicación, elemento y remisiones) se omite en vez de duplicarse."""
+    _assert_write_allowed(user)
+    project = await ensure_project_access(user, pid)
+    _ensure_modulo_activo(project, "control_calidad")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(400, "Archivo vacío")
+    if len(raw) > _MAX_FILE_BYTES:
+        raise HTTPException(413, f"Archivo demasiado grande. Máx {_MAX_FILE_BYTES // 1024 // 1024} MB.")
+    try:
+        wb = await asyncio.to_thread(lambda: openpyxl.load_workbook(io.BytesIO(raw), data_only=True))
+    except Exception:
+        raise HTTPException(400, "No se pudo leer el archivo. Sube el Excel .xlsx del formato DIR-CAL-008.")
+    filas: List[dict] = []
+    hojas: dict = {}
+    for ws in wb.worksheets:
+        tipo = _traz_tipo_de_hoja(ws.title)
+        if not tipo:
+            continue
+        parsed = await asyncio.to_thread(_traz_parse_hoja, ws, tipo)
+        hojas[ws.title] = len(parsed)
+        filas.extend(parsed)
+    if not hojas:
+        raise HTTPException(400, "No se encontró ninguna hoja del formato (Concreto fresco, Relleno fluido, MR o Plantilla).")
+    existentes = {
+        (d.get("tipo"), d.get("fecha"), d.get("ubicacion"), d.get("elemento"), "|".join(d.get("remisiones") or []))
+        async for d in db.trazabilidad_concreto.find({"project_id": pid}, {"tipo": 1, "fecha": 1, "ubicacion": 1, "elemento": 1, "remisiones": 1})
+    }
+    creados = duplicados = 0
+    omitidas: List[str] = []
+    now = datetime.now(timezone.utc)
+    for f in filas:
+        raw_fecha = f.pop("_fecha_raw")
+        try:
+            fecha = (raw_fecha.date().isoformat() if isinstance(raw_fecha, datetime)
+                     else _fecha_flexible(_traz_celda(raw_fecha)).isoformat())
+        except (ValueError, AttributeError):
+            omitidas.append(f"{TRAZ_CONCRETO_TIPOS[f['tipo']]}: {f['ubicacion'] or f['elemento'] or 'fila'} sin fecha de colado válida")
+            continue
+        llave = (f["tipo"], fecha, f["ubicacion"], f["elemento"], "|".join(f["remisiones"]))
+        if llave in existentes:
+            duplicados += 1
+            continue
+        existentes.add(llave)
+        await db.trazabilidad_concreto.insert_one({
+            "id": str(uuid.uuid4()), "project_id": pid, "fecha": fecha, **f,
+            "created_by": user["id"], "created_by_name": user["name"], "created_at": now, "updated_at": now,
+        })
+        creados += 1
+    return {"creados": creados, "duplicados": duplicados, "omitidas": omitidas, "hojas": hojas}
 
 
 # === SUPERVISIÓN AMBIENTAL =================================================

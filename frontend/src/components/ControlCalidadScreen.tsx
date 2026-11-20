@@ -16,6 +16,8 @@ import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
+import * as DocumentPicker from 'expo-document-picker';
+import { downloadBlob } from '@/src/utils/downloadBlob';
 import { api, ControlCalidad, JerarquiaInforme, LocationNode, Project } from '@/src/api';
 import { JerarquiaInformePicker, JERARQUIA_DEFAULT } from '@/src/components/JerarquiaInformePicker';
 import { EstacionPicker } from '@/src/components/EstacionPicker';
@@ -26,6 +28,7 @@ import { fechaTecleadaOk, FECHA_AYUDA } from '@/src/utils/fecha';
 import { useAuth } from '@/src/auth-context';
 import { pickPhotosDataUrls, pickPhotoDataUrl } from '@/src/utils/photoPicker';
 import PostesCalidadModal from '@/src/components/PostesCalidadModal';
+import TrazabilidadConcretoModal from '@/src/components/TrazabilidadConcretoModal';
 import { ROLE_COORD, ROLE_SUB, ROLE_JEFE } from '@/src/utils/roles';
 
 function hoyISO(): string {
@@ -49,10 +52,12 @@ type Draft = {
   jerarquia: JerarquiaInforme;
   image: string | null; // data URL de la foto NUEVA (null = conservar la actual al editar)
   preview: string | null; // lo que se muestra: la foto nueva o la vigente
+  pdfNuevo: { uri: string; name: string; mimeType?: string | null } | null; // PDF elegido, aún sin subir
+  pdfActual: string | null; // nombre del PDF ya guardado
 };
 
 const emptyDraft = (): Draft => ({
-  id: null, node_id: null, grupo: '', descripcion: '', pie: '', fecha: hoyISO(), jerarquia: JERARQUIA_DEFAULT, image: null, preview: null,
+  id: null, node_id: null, grupo: '', descripcion: '', pie: '', fecha: hoyISO(), jerarquia: JERARQUIA_DEFAULT, image: null, preview: null, pdfNuevo: null, pdfActual: null,
 });
 
 // Alta por lote: varias fotos a la vez. El reporte las acomoda de 2 en 2 por diapositiva.
@@ -81,6 +86,7 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
   const { user } = useAuth();
   const puedeEscribir = user?.role !== ROLE_JEFE;
   const [postesOpen, setPostesOpen] = useState(false);
+  const [trazOpen, setTrazOpen] = useState(false);
   const puedeBorrarTodo = user?.role === ROLE_COORD || user?.role === ROLE_SUB;
 
   const [loading, setLoading] = useState(true);
@@ -132,6 +138,7 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
     setDraft({
       id: it.id, node_id: it.node_id || null, grupo: it.grupo || '', descripcion: it.descripcion || '',
       pie: it.pie || '', fecha: it.fecha, jerarquia: it.jerarquia || JERARQUIA_DEFAULT, image: null, preview: it.thumb ? `data:image/jpeg;base64,${it.thumb}` : null,
+      pdfNuevo: null, pdfActual: it.pdf_nombre || null,
     });
     // La miniatura sirve de vista previa; la foto completa se baja en segundo plano.
     try {
@@ -174,10 +181,45 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
     }
   }
 
+  async function pickPdf() {
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ type: ['application/pdf'], copyToCacheDirectory: true });
+      if (r.canceled || !r.assets?.[0]) return;
+      const a = r.assets[0];
+      setDraft((d) => (d ? { ...d, pdfNuevo: { uri: a.uri, name: a.name || 'documento.pdf', mimeType: a.mimeType } } : d));
+    } catch (e: any) {
+      Alert.alert('No se pudo cargar el PDF', e?.message || 'Intentalo nuevamente.');
+    }
+  }
+
+  async function verPdf(rid: string) {
+    try {
+      const { blob, filename } = await api.downloadControlCalidadPdf(projectId, rid);
+      await downloadBlob(blob, filename, blob.type || 'application/pdf');
+    } catch (e: any) {
+      Alert.alert('No se pudo abrir el PDF', e?.message || 'Intentalo nuevamente.');
+    }
+  }
+
+  async function quitarPdf() {
+    if (!draft) return;
+    if (draft.pdfNuevo) { setDraft({ ...draft, pdfNuevo: null }); return; }
+    if (!draft.id) return;
+    const ok = await confirm('Quitar PDF', '¿Quitar el PDF adjunto de este registro?', { confirmText: 'Quitar', destructive: true });
+    if (!ok) return;
+    try {
+      await api.deleteControlCalidadPdf(projectId, draft.id);
+      setDraft((d) => (d ? { ...d, pdfActual: null } : d));
+      await load();
+    } catch (e: any) {
+      Alert.alert('No se pudo quitar el PDF', e?.message || 'Intentalo nuevamente.');
+    }
+  }
+
   async function onSave() {
     if (!draft) return;
-    if (!draft.id && !draft.image) {
-      Alert.alert('Falta la foto', 'Toma o elige una foto de la actividad.');
+    if (!draft.id && !draft.image && !draft.pdfNuevo) {
+      Alert.alert('Falta el archivo', 'Toma o elige una foto, o adjunta un PDF.');
       return;
     }
     if (!fechaTecleadaOk(draft.fecha)) {
@@ -187,8 +229,20 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
     const texto = { node_id: draft.node_id, grupo: draft.grupo, descripcion: draft.descripcion, pie: draft.pie, fecha: draft.fecha.trim(), jerarquia: draft.jerarquia };
     try {
       setSaving(true);
-      if (draft.id) await api.updateControlCalidad(projectId, draft.id, draft.image ? { ...texto, image: draft.image } : texto);
-      else await api.createControlCalidad(projectId, { ...texto, image: draft.image as string });
+      let rid = draft.id;
+      if (rid) await api.updateControlCalidad(projectId, rid, draft.image ? { ...texto, image: draft.image } : texto);
+      else rid = (await api.createControlCalidad(projectId, draft.image ? { ...texto, image: draft.image } : texto)).id;
+      if (draft.pdfNuevo) {
+        try {
+          await api.uploadControlCalidadPdf(projectId, rid, draft.pdfNuevo);
+        } catch (e: any) {
+          // El registro ya existe: pasa a edición para reintentar solo el PDF.
+          setDraft((d) => (d ? { ...d, id: rid } : d));
+          await load();
+          Alert.alert('Se guardó, pero el PDF no se subió', e?.message || 'Intentalo nuevamente.');
+          return;
+        }
+      }
       setDraft(null);
       await load();
     } catch (e: any) {
@@ -304,13 +358,30 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
           <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
         </Pressable>
         <PostesCalidadModal projectId={projectId} visible={postesOpen} onClose={() => setPostesOpen(false)} puedeEscribir={puedeEscribir} />
+        <Pressable accessibilityRole="button" onPress={() => setTrazOpen(true)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: spacing.md, marginBottom: spacing.md, backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border }}>
+          <Ionicons name="flask-outline" size={20} color={colors.primary} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>Trazabilidad de concreto fresco</Text>
+            <Text style={{ fontSize: 12, color: colors.textMuted }}>Formato DIR-CAL-008: consulta e importa el Excel</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+        </Pressable>
+        <TrazabilidadConcretoModal projectId={projectId} visible={trazOpen} onClose={() => setTrazOpen(false)}
+          puedeEscribir={puedeEscribir} puedeBorrarTodo={puedeBorrarTodo} userId={user?.id} />
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Registro fotográfico</Text>
           {puedeEscribir ? (
-            <Pressable accessibilityRole="button" onPress={() => setLote(emptyLote())} style={styles.addBtn}>
-              <Ionicons name="add" size={16} color={colors.primary} />
-              <Text style={styles.addBtnTxt}>Nuevas fotos</Text>
-            </Pressable>
+            <View style={{ flexDirection: 'row', gap: spacing.md }}>
+              <Pressable accessibilityRole="button" onPress={() => setDraft(emptyDraft())} style={styles.addBtn}>
+                <Ionicons name="document-attach-outline" size={16} color={colors.primary} />
+                <Text style={styles.addBtnTxt}>PDF</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={() => setLote(emptyLote())} style={styles.addBtn}>
+                <Ionicons name="add" size={16} color={colors.primary} />
+                <Text style={styles.addBtnTxt}>Nuevas fotos</Text>
+              </Pressable>
+            </View>
           ) : null}
         </View>
 
@@ -345,6 +416,13 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
                       <Text style={styles.fecha}>{fmtFecha(it.fecha)}</Text>
                       <Text style={styles.desc} numberOfLines={3}>{it.descripcion || 'Sin descripción'}</Text>
                       {it.pie ? <Text style={styles.pie} numberOfLines={2}>{it.pie}</Text> : null}
+                      {it.pdf_nombre ? (
+                        <Pressable accessibilityRole="button" accessibilityLabel="Abrir PDF" hitSlop={6} onPress={() => verPdf(it.id)}
+                          style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 }}>
+                          <Ionicons name="document-text-outline" size={14} color={colors.primary} />
+                          <Text style={[styles.pie, { color: colors.primary, flexShrink: 1 }]} numberOfLines={1}>{it.pdf_nombre}</Text>
+                        </Pressable>
+                      ) : null}
                     </View>
                     {puedeBorrar ? (
                       <Pressable accessibilityRole="button" accessibilityLabel="Eliminar" hitSlop={8} onPress={() => onDelete(it)}>
@@ -435,7 +513,7 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalBackdrop}>
           <View style={[styles.modalCard, { maxHeight: '92%' }]}>
             <ScrollView keyboardShouldPersistTaps="handled">
-              <Text style={styles.modalTitle}>{draft?.id ? 'Editar registro' : 'Nueva foto de control de calidad'}</Text>
+              <Text style={styles.modalTitle}>{draft?.id ? 'Editar registro' : 'Nuevo registro de control de calidad'}</Text>
 
               {draft?.preview ? (
                 <Image source={{ uri: draft.preview }} style={styles.preview} resizeMode="contain" />
@@ -456,6 +534,26 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
                   onPress={() => pickPhoto('camera')} style={{ flex: 1 }}
                 />
               </View>
+
+              <Text style={styles.fieldLabel}>PDF adjunto (opcional)</Text>
+              {draft?.pdfNuevo || draft?.pdfActual ? (
+                <View style={[styles.input, { flexDirection: 'row', alignItems: 'center', gap: 8 }]}>
+                  <Ionicons name="document-text-outline" size={18} color={colors.primary} />
+                  <Pressable accessibilityRole="button" style={{ flex: 1 }} disabled={!!draft?.pdfNuevo || !draft?.id}
+                    onPress={() => draft?.id && verPdf(draft.id)}>
+                    <Text numberOfLines={1} style={{ color: colors.text, fontSize: 14 }}>
+                      {draft.pdfNuevo ? `${draft.pdfNuevo.name} (se sube al guardar)` : draft.pdfActual}
+                    </Text>
+                  </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel="Quitar PDF" hitSlop={8} onPress={quitarPdf}>
+                    <Ionicons name="close-circle" size={20} color={colors.error} />
+                  </Pressable>
+                </View>
+              ) : null}
+              <Button
+                label={draft?.pdfNuevo || draft?.pdfActual ? 'Cambiar PDF' : 'Adjuntar PDF'}
+                variant="secondary" onPress={pickPdf} style={{ marginTop: spacing.xs }}
+              />
 
               <Text style={styles.fieldLabel}>Estación / intertramo</Text>
               <EstacionPicker

@@ -765,13 +765,14 @@ export interface ControlCalidad {
   fecha: string; // YYYY-MM-DD
   thumb?: string | null; // miniatura (base64 SIN prefijo data:) — listado
   foto?: string | null; // foto completa (data URL) — solo detalle
+  pdf_nombre?: string | null; // nombre del PDF adjunto (null = sin PDF)
   jerarquia?: JerarquiaInforme | null;
   created_by: string;
   created_by_name: string;
   updated_at: string;
 }
 export interface ControlCalidadInput {
-  image: string;
+  image?: string;
   node_id?: string | null;
   grupo?: string;
   descripcion?: string;
@@ -779,6 +780,33 @@ export interface ControlCalidadInput {
   jerarquia?: JerarquiaInforme | null;
   fecha?: string;
 }
+// === Trazabilidad de concreto fresco (DIR-CAL-008) ========================
+export type TrazConcretoTipo = 'concreto' | 'relleno_fluido' | 'mr' | 'plantilla';
+export interface TrazResultados { rev: string[]; temp: string[]; masa: string[]; aire: string[]; informe: string[]; muestra: string[] }
+export interface TrazConcreto {
+  id: string;
+  project_id: string;
+  tipo: TrazConcretoTipo;
+  enc: Record<string, string>; // encabezado de la hoja (premezcladora, planta, resistencia, laboratorios...)
+  ubicacion: string;
+  tipo_elemento: string;
+  elemento: string;
+  fecha: string; // YYYY-MM-DD
+  vol_total: string;
+  vol_arribo: string[];
+  remisiones: string[];
+  unidades: string[];
+  hora_salida: string[];
+  hora_llegada: string[];
+  hora_inicio: string[];
+  hora_termino: string[];
+  contratista: TrazResultados;
+  supervision: TrazResultados;
+  cumplimiento: string;
+  observaciones: string;
+  created_by: string;
+}
+export interface TrazImportResultado { creados: number; duplicados: number; omitidas: string[]; hojas: Record<string, number> }
 // === Supervisión ambiental (todo editable) ================================
 export type AmbientalSeccion = 'informe' | 'autorizacion' | 'arbolado' | 'resarcimiento' | 'avance_estudio' | 'monitoreo';
 export interface AmbientalItem {
@@ -3402,6 +3430,46 @@ export const api = {
     request<ControlCalidad>('POST', `/projects/${pid}/control-calidad`, body),
   updateControlCalidad: (pid: string, rid: string, body: Partial<ControlCalidadInput>) =>
     request<ControlCalidad>('PATCH', `/projects/${pid}/control-calidad/${rid}`, body),
+  uploadControlCalidadPdf: async (pid: string, rid: string, file: { uri: string; name: string; mimeType?: string | null }) => {
+    const fileName = file.name || 'documento.pdf';
+    const mime = file.mimeType || 'application/pdf';
+    const url = `${BASE}/projects/${pid}/control-calidad/${rid}/pdf`;
+    if (Platform.OS !== 'web') return nativeMultipartUpload<{ nombre: string; size: number }>(url, file.uri, fileName, mime, 'ccpdf');
+    const form = new FormData();
+    const blob = await (await fetch(file.uri)).blob();
+    form.append('file', new File([blob], fileName, { type: mime }));
+    const res = await fetch(url, { method: 'POST', headers: await authHeader(), body: form as any });
+    const text = await res.text();
+    const data = text ? safeJson(text) : null;
+    if (!res.ok) {
+      const msg = (data && (data as any).detail) || `HTTP ${res.status}`;
+      throw new ApiError(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg));
+    }
+    return data as { nombre: string; size: number };
+  },
+  downloadControlCalidadPdf: (pid: string, rid: string) =>
+    _downloadFile(`${BASE}/projects/${pid}/control-calidad/${rid}/pdf`, 'control-calidad.pdf', 'No se pudo descargar el PDF'),
+  listTrazConcreto: (pid: string) => request<TrazConcreto[]>('GET', `/projects/${pid}/trazabilidad-concreto`),
+  deleteTrazConcreto: (pid: string, rid: string) => request<{ ok: boolean }>('DELETE', `/projects/${pid}/trazabilidad-concreto/${rid}`),
+  importTrazConcreto: async (pid: string, file: { uri: string; name: string; mimeType?: string | null }) => {
+    const fileName = file.name || 'trazabilidad.xlsx';
+    const mime = file.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const url = `${BASE}/projects/${pid}/trazabilidad-concreto/importar`;
+    if (Platform.OS !== 'web') return nativeMultipartUpload<TrazImportResultado>(url, file.uri, fileName, mime, 'trazimp');
+    const form = new FormData();
+    const blob = await (await fetch(file.uri)).blob();
+    form.append('file', new File([blob], fileName, { type: mime }));
+    const res = await fetch(url, { method: 'POST', headers: await authHeader(), body: form as any });
+    const text = await res.text();
+    const data = text ? safeJson(text) : null;
+    if (!res.ok) {
+      const msg = (data && (data as any).detail) || `HTTP ${res.status}`;
+      throw new ApiError(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg));
+    }
+    return data as TrazImportResultado;
+  },
+  deleteControlCalidadPdf: (pid: string, rid: string) =>
+    request<{ ok: boolean }>('DELETE', `/projects/${pid}/control-calidad/${rid}/pdf`),
   deleteControlCalidad: (pid: string, rid: string) =>
     request<{ ok: boolean }>('DELETE', `/projects/${pid}/control-calidad/${rid}`),
 
