@@ -234,6 +234,13 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
     dias: new Set(filas.map((i) => i.fecha)).size,
   }), [filas]);
 
+  // La lista llega ordenada del más reciente al más antiguo: el primero de cada tipo es el último registrado.
+  // Sin colados de ese tipo se usa el último de cualquier tipo (premezcladora, laboratorios y normativa suelen repetirse).
+  const encSugerido = useCallback((t: TrazConcretoTipo) => {
+    const con = (i: TrazConcreto) => Object.keys(i.enc || {}).length > 0;
+    return (items.find((i) => i.tipo === t && con(i)) || items.find(con))?.enc || null;
+  }, [items]);
+
   async function importar() {
     try {
       const r = await DocumentPicker.getDocumentAsync({
@@ -340,7 +347,7 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
         </ScrollView>
       </View>
       {editando || creando ? (
-        <TrazabilidadConcretoEditor key={editando?.id ?? 'nuevo'} projectId={projectId} item={editando} tipoNuevo={tipo}
+        <TrazabilidadConcretoEditor key={editando?.id ?? 'nuevo'} projectId={projectId} item={editando} tipoNuevo={tipo} encSugerido={encSugerido}
           onClose={() => { setEditando(null); setCreando(false); }}
           onSaved={(saved, nuevo) => {
             setItems((l) => (nuevo ? [saved, ...l] : l.map((x) => (x.id === saved.id ? saved : x))));

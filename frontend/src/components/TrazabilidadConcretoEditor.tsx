@@ -83,13 +83,30 @@ function Campo({ label, value, onChange, placeholder, multiline, flex, keyboardT
 }
 
 /** Montar con `key={item?.id ?? 'nuevo'}`. `item` null = alta manual de un colado del `tipoNuevo`. */
-export default function TrazabilidadConcretoEditor({ projectId, item, tipoNuevo = 'concreto', onClose, onSaved }: {
-  projectId: string; item: TrazConcreto | null; tipoNuevo?: TrazConcretoTipo; onClose: () => void; onSaved: (it: TrazConcreto, nuevo: boolean) => void;
+export default function TrazabilidadConcretoEditor({ projectId, item, tipoNuevo = 'concreto', encSugerido, onClose, onSaved }: {
+  projectId: string; item: TrazConcreto | null; tipoNuevo?: TrazConcretoTipo;
+  /** Encabezado con el que arranca un colado nuevo de ese tipo (el del último registrado). */
+  encSugerido?: (tipo: TrazConcretoTipo) => Record<string, string> | null;
+  onClose: () => void; onSaved: (it: TrazConcreto, nuevo: boolean) => void;
 }) {
-  const [f, setF] = useState<any>(() => formDe(item ?? colado(tipoNuevo)));
+  const [f, setF] = useState<any>(() => {
+    const base = formDe(item ?? colado(tipoNuevo));
+    if (!item) base.enc = { ...(encSugerido?.(tipoNuevo) || {}) };
+    return base;
+  });
+  const [encPrecargado, setEncPrecargado] = useState(() => !item && Object.keys(encSugerido?.(tipoNuevo) || {}).length > 0);
+  const [encTocado, setEncTocado] = useState(false);
   const [saving, setSaving] = useState(false);
   const [encAbierto, setEncAbierto] = useState(false);
 
+  // Al cambiar el tipo de un colado nuevo, el encabezado sigue al del último de ese tipo (si no se ha tocado).
+  function cambiarTipo(t: TrazConcretoTipo) {
+    if (item || encTocado) { set('tipo', t); return; }
+    const sug = encSugerido?.(t) || {};
+    setEncPrecargado(Object.keys(sug).length > 0);
+    setF((p: any) => ({ ...p, tipo: t, enc: { ...sug } }));
+  }
+  const resumenEnc = ['cia_premezcladora', 'planta', 'resistencia', 'edad', 'periodo'].map((k) => f.enc[k]).filter(Boolean).join(' · ');
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
   const setOlla = (i: number, k: keyof Olla, v: string) => set('ollas', f.ollas.map((o: Olla, j: number) => (j === i ? { ...o, [k]: v } : o)));
 
@@ -129,7 +146,7 @@ export default function TrazabilidadConcretoEditor({ projectId, item, tipoNuevo 
             <Text style={st.seccion}>Tipo</Text>
             <View style={st.fila}>
               {TRAZ_TIPOS.map((t) => (
-                <Pressable key={t.key} accessibilityRole="button" onPress={() => set('tipo', t.key)} style={[st.chip, f.tipo === t.key && st.chipOn]}>
+                <Pressable key={t.key} accessibilityRole="button" onPress={() => cambiarTipo(t.key)} style={[st.chip, f.tipo === t.key && st.chipOn]}>
                   <Text style={[st.chipTxt, f.tipo === t.key && { color: '#fff' }]}>{t.label}</Text>
                 </Pressable>
               ))}
@@ -220,8 +237,14 @@ export default function TrazabilidadConcretoEditor({ projectId, item, tipoNuevo 
               <Ionicons name={encAbierto ? 'chevron-down' : 'chevron-forward'} size={16} color={colors.textMuted} />
               <Text style={[st.seccion, { marginTop: 0 }]}>Encabezado del formato</Text>
             </Pressable>
+            {encPrecargado && !encTocado ? (
+              <View style={st.precarga}>
+                <Ionicons name="checkmark-circle" size={16} color="#047857" />
+                <Text style={st.precargaTxt}>Precargado del último colado registrado: {resumenEnc || 'sin datos'}. Ábrelo solo si algo cambió.</Text>
+              </View>
+            ) : !encAbierto && resumenEnc ? <Text style={st.hint}>{resumenEnc}</Text> : null}
             {encAbierto ? ENC_CAMPOS.map(([k, label]) => (
-              <Campo key={k} label={label} value={f.enc[k] || ''} onChange={(t) => set('enc', { ...f.enc, [k]: t })} />
+              <Campo key={k} label={label} value={f.enc[k] || ''} onChange={(t) => { setEncTocado(true); set('enc', { ...f.enc, [k]: t }); }} />
             )) : null}
 
             <View style={[st.fila, { marginTop: spacing.lg }]}>
@@ -253,5 +276,7 @@ const st = StyleSheet.create({
   vacio: { color: colors.textMuted, fontSize: 13 },
   olla: { backgroundColor: colors.surface, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.border, padding: spacing.sm, marginTop: spacing.sm },
   ollaN: { fontSize: 13, fontWeight: '800', color: colors.primary },
+  precarga: { flexDirection: 'row', gap: 6, alignItems: 'flex-start', padding: spacing.sm, borderRadius: radius.md, backgroundColor: colors.successBg },
+  precargaTxt: { flex: 1, fontSize: 12, color: '#047857', lineHeight: 16 },
   hint: { fontSize: 11, color: colors.textMuted, marginTop: 4 },
 });
