@@ -5,7 +5,7 @@ import {
 import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as DocumentPicker from 'expo-document-picker';
-import * as FileSystem from 'expo-file-system/legacy';
+import { leerArchivoBase64 } from '@/src/utils/leerArchivoBase64';
 import { api, Project } from '@/src/api';
 import { FormField } from '@/src/components/FormField';
 import { InlineError } from '@/src/components/InlineError';
@@ -221,7 +221,7 @@ export default function EquipmentManagementScreen() {
 
       setImportando(true);
       const asset = result.assets[0];
-      const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: 'base64' });
+      const base64 = await leerArchivoBase64(asset.uri);
 
       const rawRows = await parseExcel(base64);
       const newItems = mapEquipoRows(rawRows);
