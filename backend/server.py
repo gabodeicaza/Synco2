@@ -8467,9 +8467,42 @@ def _reporte_dir_num(v) -> float:
         return 0.0
 
 
+def _rd_etiqueta_mes(iso: str) -> str:
+    return f"{_RD_MESES[int(iso[5:7]) - 1][:3]} {iso[2:4]}"
+
+
+def _dirac_curva_series(data: dict, corte: date) -> Optional[dict]:
+    """Curva S de Dirac como series numéricas (programado acumulado vs real = estimaciones acumuladas)."""
+    total = _dd((data.get("totales") or {}).get("importe"))
+    if total <= 0:
+        return None
+    prog = sorted(data.get("avance_programado_del_contrato") or [], key=lambda p: p.get("fecha") or "")
+    if len(prog) > 1 and _dd(prog[0].get("importe")) == 0 and (prog[0]["fecha"][:7] == prog[1]["fecha"][:7]):
+        prog = prog[1:]
+    if not prog:
+        return None
+    acum, prog_pct = Decimal("0"), []
+    for p in prog:
+        acum += _dd(p.get("importe"))
+        prog_pct.append(float(acum / total * 100))
+    ests = sorted(data.get("estimaciones") or [], key=lambda e: e.get("fecha_fin") or "")
+    real: List[float] = []
+    if ests:
+        ultima = ests[-1]["fecha_fin"]
+        for p in prog:
+            real.append(float(sum((_dd(e.get("importe")) for e in ests if e["fecha_fin"] <= p["fecha"]), start=Decimal("0")) / total * 100))
+            if p["fecha"] >= ultima:
+                break
+    corte_i = max([i for i, p in enumerate(prog) if p["fecha"] <= corte.isoformat()], default=None)
+    series = [("Programado", "#1F3864", prog_pct)]
+    if real:
+        series.append(("Real", "#C55A11", real))
+    return {"etiquetas": [_rd_etiqueta_mes(p["fecha"]) for p in prog], "series": series, "corte": corte_i}
+
+
 async def _reporte_dir_avance(pid: str, project: dict, fecha: date) -> dict:
     """Avance y curva S: de Dirac si el proyecto está conectado; si no, del plan/ganado propios."""
-    out: dict = {"fuente": None, "resumen": None, "frentes": [], "curva_png": None, "semaforo": None, "alertas": [], "spi": None}
+    out: dict = {"fuente": None, "resumen": None, "frentes": [], "curva": None, "semaforo": None, "alertas": [], "spi": None}
     data = await _dirac_supervision(pid, project)
     if data:
         out["fuente"] = "Dirac"
@@ -8478,8 +8511,9 @@ async def _reporte_dir_avance(pid: str, project: dict, fecha: date) -> dict:
             out["resumen"] = bloques[0].get("text")
             if len(bloques) > 1:
                 out["frentes"] = bloques[1].get("rows") or []
-        if graficas:
-            out["curva_png"] = graficas[0][2]
+        cv = _dirac_curva_series(data, fecha)
+        if cv:
+            out["curva"] = cv
         analisis = _dirac_alertas(data, fecha)
         out["semaforo"], out["alertas"], out["spi"] = analisis.get("semaforo"), analisis.get("alertas") or [], analisis.get("spi")
         return out
@@ -8500,10 +8534,11 @@ async def _reporte_dir_avance(pid: str, project: dict, fecha: date) -> dict:
                 plan_corte = pa
         gan_total = sum(ganado.values(), Decimal("0"))
         out["resumen"] = f"AVANCE  ·  PROGRAMADO {_pct_fmt(plan_corte / total * 100)}  ·  REAL {_pct_fmt(gan_total / total * 100)}"
-        etiquetas = [f"{m[5:7]}/{m[2:4]}" for m in meses]
-        out["curva_png"] = _grafica_lineas_png(
-            "Curva S acumulada (% del contrato)", etiquetas,
-            [("Planeado", "#2563EB", plan_pct), ("Ganado", "#16A34A", gan_pct)], lambda v: f"{v:.0f}%", 100.0)
+        corte_i = max([i for i, m in enumerate(meses) if m <= fecha.isoformat()[:7]], default=None)
+        out["curva"] = {
+            "etiquetas": [_rd_etiqueta_mes(m + "-01") for m in meses], "corte": corte_i,
+            "series": [("Programado", "#1F3864", [float(v) for v in plan_pct]), ("Real", "#C55A11", [float(v) for v in gan_pct])],
+        }
     return out
 
 
@@ -8512,7 +8547,8 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
     iso = fecha.isoformat()
     ini_local = datetime.combine(fecha, datetime.min.time(), tzinfo=MX_TZ)
     ini, fin = ini_local.astimezone(timezone.utc), (ini_local + timedelta(days=1) - timedelta(microseconds=1)).astimezone(timezone.utc)
-    datos: dict = {"proyecto": project.get("name") or "Proyecto", "fecha": fecha, "errores": []}
+    datos: dict = {"proyecto": project.get("name") or "Proyecto", "fecha": fecha, "errores": [],
+                   "logo_b64": project.get("constructora_logo"), "marca": marca_de(project)}
     nodos = {n["id"]: n.get("name") or "" async for n in db.location_nodes.find({"project_id": pid}, {"id": 1, "name": 1})}
 
     async def seccion(nombre: str, coro):
@@ -8609,13 +8645,20 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, CondPageBreak
     from xml.sax.saxutils import escape
 
-    AZUL, GRIS, LINEA = HexColor("#1E40AF"), HexColor("#64748B"), HexColor("#E2E8F0")
-    W = A4[0] - 3 * cm
-    base = ParagraphStyle("b", fontName="Roboto", fontSize=9, leading=12, textColor=HexColor("#0F172A"))
-    chico = ParagraphStyle("c", parent=base, fontSize=7.5, leading=10, textColor=GRIS)
-    h2 = ParagraphStyle("h2", parent=base, fontName="Roboto-Bold", fontSize=11, textColor=AZUL, spaceBefore=10, spaceAfter=4, keepWithNext=1)
-    negrita = ParagraphStyle("n", parent=base, fontName="Roboto-Bold")
+    AZUL, GRIS, LINEA = HexColor("#1F3864"), HexColor("#555555"), HexColor("#9A9A9A")
+    CABECERA = HexColor("#E7E6E6")
+    W = A4[0] - 4 * cm
+    base = ParagraphStyle("b", fontName="Times-Roman", fontSize=10, leading=13, textColor=HexColor("#111111"))
+    chico = ParagraphStyle("c", parent=base, fontSize=8.5, leading=11, textColor=GRIS)
+    negrita = ParagraphStyle("n", parent=base, fontName="Times-Bold")
+    h2 = ParagraphStyle("h2", parent=base, fontName="Times-Bold", fontSize=11, leading=14, textColor=AZUL)
     P = lambda t, s=base: Paragraph(escape(str(t)).replace("\n", "<br/>"), s)  # noqa: E731
+
+    def sec(texto):
+        t = Table([[Paragraph(escape(texto).upper(), h2)]], colWidths=[W])
+        t.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 0.8, AZUL), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                               ("BOTTOMPADDING", (0, 0), (-1, -1), 2), ("TOPPADDING", (0, 0), (-1, -1), 0)]))
+        return KeepTogether([Spacer(1, 10), t, Spacer(1, 5)])
 
     def tabla(filas, anchos, cabecera=True):
         t = Table(filas, colWidths=[a * W for a in anchos], repeatRows=1 if cabecera else 0)
@@ -8623,25 +8666,90 @@ def _reporte_dir_pdf(d: dict) -> bytes:
                ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4),
                ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]
         if cabecera:
-            est += [("BACKGROUND", (0, 0), (-1, 0), HexColor("#EFF6FF"))]
+            est += [("BACKGROUND", (0, 0), (-1, 0), CABECERA)]
         t.setStyle(TableStyle(est))
         return t
 
     def vacio(texto):
         return Paragraph(f"<i>{escape(texto)}</i>", chico)
 
+    def curva_dibujo(cv):
+        """Curva S vectorial: título fuera de la gráfica, ejes con etiquetas espaciadas y leyenda abajo."""
+        from reportlab.graphics.shapes import Drawing, Line, PolyLine, String, Rect
+        alto = 6.4 * cm
+        dib = Drawing(W, alto)
+        izq, der, abajo, arriba = 34, 14, 40, 10
+        pw, ph = W - izq - der, alto - abajo - arriba
+        etq, series, corte = cv["etiquetas"], cv["series"], cv.get("corte")
+        n = len(etq)
+        px = (lambda i: izq + (pw * i / (n - 1) if n > 1 else pw / 2))
+        py = (lambda v: abajo + ph * max(0.0, min(100.0, v)) / 100.0)
+        dib.add(Rect(izq, abajo, pw, ph, strokeColor=LINEA, strokeWidth=0.6, fillColor=None))
+        for v in range(0, 101, 20):
+            if 0 < v < 100:
+                dib.add(Line(izq, py(v), izq + pw, py(v), strokeColor=HexColor("#D0D0D0"), strokeWidth=0.4))
+            dib.add(String(izq - 4, py(v) - 2.5, f"{v}%", fontName="Times-Roman", fontSize=8, textAnchor="end", fillColor=GRIS))
+        paso = max(1, -(-n // 8))
+        for i in range(0, n, paso):
+            dib.add(Line(px(i), abajo, px(i), abajo - 3, strokeColor=LINEA, strokeWidth=0.6))
+            dib.add(String(px(i), abajo - 12, etq[i], fontName="Times-Roman", fontSize=8, textAnchor="middle", fillColor=GRIS))
+        if corte is not None and 0 <= corte < n:
+            dib.add(Line(px(corte), abajo, px(corte), abajo + ph, strokeColor=GRIS, strokeWidth=0.6, strokeDashArray=[3, 2]))
+            dib.add(String(px(corte), abajo + ph + 1, "Corte", fontName="Times-Italic", fontSize=7.5, textAnchor="middle", fillColor=GRIS))
+        for nombre, color, vals in series:
+            pts = []
+            for i, v in enumerate(vals):
+                pts += [px(i), py(v)]
+            if len(pts) >= 4:
+                dib.add(PolyLine(pts, strokeColor=HexColor(color), strokeWidth=1.6, strokeLineJoin=1))
+            if vals:
+                i = len(vals) - 1
+                if nombre.startswith("Programado") and corte is not None and corte < len(vals):
+                    i = corte
+                izquierda = nombre.startswith("Programado")  # etiqueta arriba a la izquierda: la línea sube hacia la derecha
+                dib.add(String(px(i) + (-5 if izquierda else 6), py(vals[i]) + (7 if izquierda else -10), f"{vals[i]:.1f}%",
+                               fontName="Times-Bold", fontSize=8, textAnchor="end" if izquierda else "start", fillColor=HexColor(color)))
+        x = izq
+        for nombre, color, _v in series:
+            dib.add(Line(x, 8, x + 18, 8, strokeColor=HexColor(color), strokeWidth=1.8))
+            dib.add(String(x + 23, 5, nombre, fontName="Times-Roman", fontSize=8.5, fillColor=HexColor("#111111")))
+            x += 36 + len(nombre) * 4.2
+        return dib
+
     story = []
-    banda = Table([[P("REPORTE DIARIO DE AVANCE", ParagraphStyle("t", parent=base, fontName="Roboto-Bold", fontSize=16, leading=19, textColor=white))],
-                   [P(d["proyecto"], ParagraphStyle("p", parent=base, fontSize=10, textColor=white))],
-                   [P(_fecha_larga_dir(d["fecha"]).capitalize(), ParagraphStyle("f", parent=base, fontName="Roboto-Bold", fontSize=11, textColor=white))]],
-                  colWidths=[W])
-    banda.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), AZUL), ("LEFTPADDING", (0, 0), (-1, -1), 10), ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
-    story += [banda, Spacer(1, 6)]
+    logo = None
+    try:
+        logo = _resolve_export_logo_bytes(d.get("logo_b64"), d.get("marca") or "dirac")
+    except Exception:  # noqa: BLE001
+        logo = None
+    celda_logo = ""
+    if logo:
+        try:
+            ir = ImageReader(io.BytesIO(logo))
+            iw, ih = ir.getSize()
+            alto_l = 1.5 * cm
+            ancho_l = min(alto_l * iw / ih, 4.6 * cm)
+            celda_logo = Image(io.BytesIO(logo), width=ancho_l, height=ancho_l * ih / iw)
+        except Exception:  # noqa: BLE001
+            celda_logo = ""
+    st_emp = ParagraphStyle("emp", parent=base, fontName="Times-Bold", fontSize=12, leading=15, alignment=2, textColor=AZUL)
+    st_doc = ParagraphStyle("doc", parent=base, fontSize=9, leading=12, alignment=2, textColor=GRIS)
+    enc = Table([[celda_logo, [Paragraph("Supervisión de obra", st_emp), Paragraph("Documento interno", st_doc)]]], colWidths=[W * 0.45, W * 0.55])
+    enc.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                             ("LINEBELOW", (0, 0), (-1, 0), 1.2, AZUL), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    centro = ParagraphStyle("ct", parent=base, alignment=1)
+    story += [enc, Spacer(1, 10),
+              Paragraph("REPORTE DIARIO DE AVANCE", ParagraphStyle("t", parent=centro, fontName="Times-Bold", fontSize=15, leading=19, textColor=AZUL)),
+              Spacer(1, 3),
+              Paragraph(escape(d["proyecto"]), ParagraphStyle("p", parent=centro, fontSize=10.5, leading=13)),
+              Spacer(1, 3),
+              Paragraph(escape(_fecha_larga_dir(d["fecha"]).capitalize()), ParagraphStyle("f", parent=centro, fontName="Times-Bold", fontSize=10.5, leading=13)),
+              Spacer(1, 4)]
 
     # --- Avance ---
-    story += [CondPageBreak(3.5 * cm), Paragraph("1. Avance del proyecto", h2)]
+    story += [CondPageBreak(3.5 * cm), sec("1. Avance del proyecto")]
     av = d.get("avance")
-    if av and (av.get("resumen") or av.get("curva_png")):
+    if av and (av.get("resumen") or av.get("curva")):
         if av.get("resumen"):
             sem = {"verde": ("#047857", "EN TIEMPO"), "amarillo": ("#B45309", "ATENCIÓN"), "rojo": ("#B91C1C", "EN RIESGO")}.get(av.get("semaforo") or "")
             fila = [P(av["resumen"], negrita)]
@@ -8650,11 +8758,10 @@ def _reporte_dir_pdf(d: dict) -> bytes:
                 fila.append(Paragraph(f'<font color="{sem[0]}"><b>{sem[1]}</b></font>' + (f" · SPI {float(av['spi']):.2f}" if av.get("spi") not in (None, "") else ""), base))
                 anchos = [0.68, 0.32]
             story.append(tabla([fila], anchos, cabecera=False))
-        if av.get("curva_png"):
-            ir = ImageReader(io.BytesIO(av["curva_png"]))
-            iw, ih = ir.getSize()
-            story += [Spacer(1, 4), Image(io.BytesIO(av["curva_png"]), width=W, height=W * ih / iw),
-                      Paragraph(f"Curva S programado vs real. Fuente: {escape(av.get('fuente') or '')}.", chico)]
+        if av.get("curva"):
+            story += [Spacer(1, 6), Paragraph("Curva S acumulada (% del contrato)", ParagraphStyle("ct2", parent=negrita, alignment=1)),
+                      Spacer(1, 2), curva_dibujo(av["curva"]),
+                      Paragraph(f"Curva S programado vs real. Fuente: {escape(av.get('fuente') or '')}.", ParagraphStyle("pie_c", parent=chico, alignment=1))]
         if av.get("frentes"):
             filas = [[P(h, negrita) for h in ("N°", "Frente", "Avance físico", "Avance financiero")]]
             for r in av["frentes"]:
@@ -8664,7 +8771,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         story.append(vacio("Sin datos de avance: el proyecto no está conectado a Dirac ni tiene curva programada."))
 
     # --- Alertas y pendientes ---
-    story += [CondPageBreak(3.5 * cm), Paragraph("2. Alertas y pendientes", h2)]
+    story += [CondPageBreak(3.5 * cm), sec("2. Alertas y pendientes")]
     alertas = [a for a in ((av or {}).get("alertas") or []) if a.get("nivel") in ("rojo", "amarillo")][:6]
     pend = d.get("pendientes")
     if alertas:
@@ -8679,7 +8786,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         story.append(vacio("Sin alertas ni pendientes abiertos."))
 
     # --- Control de calidad ---
-    story += [CondPageBreak(3.5 * cm), Paragraph("3. Control de calidad del día", h2)]
+    story += [CondPageBreak(3.5 * cm), sec("3. Control de calidad del día")]
     cal = d.get("calidad")
     if cal and (cal["fotos"] or cal["colados"] or cal["pruebas"]):
         if cal["colados"]:
@@ -8711,7 +8818,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         story.append(vacio("Sin registros de control de calidad hoy."))
 
     # --- Actividades ---
-    story += [CondPageBreak(3.5 * cm), Paragraph("4. Actividades generales del día", h2)]
+    story += [CondPageBreak(3.5 * cm), sec("4. Actividades generales del día")]
     acts = d.get("actividades") or []
     if acts:
         por_frente: dict = {}
@@ -8733,7 +8840,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         story.append(vacio("Sin actividades registradas hoy."))
 
     # --- Personal y equipo en obra ---
-    story += [CondPageBreak(3.5 * cm), Paragraph("5. Personal y equipo en obra", h2)]
+    story += [CondPageBreak(3.5 * cm), sec("5. Personal y equipo en obra")]
     fz = d.get("fuerza")
     if fz and (fz["personal"] or fz["equipo"] or fz["supervision"]["total"]):
         n_pers = sum(q for _, q in fz["personal"])
@@ -8745,7 +8852,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             if len(filas) > 15:
                 rows.append([P(f"…y {len(filas) - 15} más", chico), P("")])
             t = Table(rows, colWidths=[W * 0.36, W * 0.1], repeatRows=1)
-            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("BACKGROUND", (0, 0), (-1, 0), HexColor("#EFF6FF")),
+            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("BACKGROUND", (0, 0), (-1, 0), CABECERA),
                                    ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
             return t
 
@@ -8772,7 +8879,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         story.append(vacio("Sin personal ni equipo reportado hoy."))
 
     # --- Clima ---
-    story += [CondPageBreak(3.5 * cm), Paragraph("6. Clima", h2)]
+    story += [CondPageBreak(3.5 * cm), sec("6. Clima")]
     cl = d.get("clima")
     if cl:
         partes = []
@@ -8789,7 +8896,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     # --- Fotos ---
     fotos = [f for f in ((cal or {}).get("fotos") or []) if f.get("thumb")][:6]
     if fotos:
-        story += [CondPageBreak(3.5 * cm), Paragraph("7. Fotos del día", h2)]
+        story += [CondPageBreak(3.5 * cm), sec("7. Fotos del día")]
         celdas = []
         for f in fotos:
             try:
@@ -8812,14 +8919,17 @@ def _reporte_dir_pdf(d: dict) -> bytes:
 
     def pie(canvas, doc):
         canvas.saveState()
-        canvas.setFont("Roboto", 7)
+        canvas.setStrokeColor(LINEA)
+        canvas.setLineWidth(0.5)
+        canvas.line(2 * cm, 1.45 * cm, A4[0] - 2 * cm, 1.45 * cm)
+        canvas.setFont("Times-Roman", 8.5)
         canvas.setFillColor(GRIS)
-        canvas.drawString(1.5 * cm, 1 * cm, "Documento interno · Dirac · generado automáticamente por SynCo")
-        canvas.drawRightString(A4[0] - 1.5 * cm, 1 * cm, f"Página {doc.page}")
+        canvas.drawString(2 * cm, 1 * cm, "Documento interno · Dirac · Reporte diario de avance")
+        canvas.drawRightString(A4[0] - 2 * cm, 1 * cm, f"Página {doc.page}")
         canvas.restoreState()
 
     buf = io.BytesIO()
-    SimpleDocTemplate(buf, pagesize=A4, leftMargin=1.5 * cm, rightMargin=1.5 * cm, topMargin=1.5 * cm, bottomMargin=1.7 * cm,
+    SimpleDocTemplate(buf, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm, topMargin=1.5 * cm, bottomMargin=2 * cm,
                       title=f"Reporte diario {d['fecha'].isoformat()}").build(story, onFirstPage=pie, onLaterPages=pie)
     return buf.getvalue()
 
