@@ -3351,6 +3351,25 @@ def _dirac_url_valida(url: str) -> str:
     return u
 
 
+def _dirac_programa_vigente(data):
+    """Dirac devuelve el programa del contrato con DOS juegos de fechas cuando hay convenio:
+    el original (es_ajustado False) y el ajustado (es_ajustado True). Cada juego suma el importe
+    del contrato; sumarlos juntos duplicaba el programado (90% a hoy en vez de ~45%).
+    Se conserva solo el vigente: el ajustado del convenio más reciente, o el original si no hay."""
+    try:
+        prog = data.get("avance_programado_del_contrato")
+        if not isinstance(prog, list):
+            return data
+        ajustados = [p for p in prog if p.get("es_ajustado")]
+        if not ajustados:
+            return data
+        ultimo = max(int(p.get("num_convenio") or 0) for p in ajustados)
+        vigente = [p for p in ajustados if int(p.get("num_convenio") or 0) == ultimo]
+        return {**data, "avance_programado_del_contrato": vigente}
+    except (TypeError, ValueError, AttributeError):
+        return data
+
+
 async def _dirac_fetch(url: Optional[str] = None, refresh: bool = False) -> Optional[dict]:
     """Datos de Dirac con caché por URL. None si no hay URL o no hay dato (nunca lanza:
     lo usan también los informes, que no deben romperse). Si Dirac falla, sirve el último
@@ -3370,6 +3389,7 @@ async def _dirac_fetch(url: Optional[str] = None, refresh: bool = False) -> Opti
     except Exception as e:
         logging.getLogger(__name__).warning("Dirac API falló: %s", type(e).__name__)
         return {**ent["data"], "_desactualizado": True} if ent else None
+    data = _dirac_programa_vigente(data)
     _dirac_cache[url] = {"data": data, "ts": now}
     return data
 
