@@ -29,6 +29,7 @@ import { useAuth } from '@/src/auth-context';
 import { pickPhotosDataUrls, pickPhotoDataUrl } from '@/src/utils/photoPicker';
 import PostesCalidadModal from '@/src/components/PostesCalidadModal';
 import TrazabilidadConcretoModal from '@/src/components/TrazabilidadConcretoModal';
+import FiltrosCalidadBar, { FILTROS_VACIOS, FiltrosCalidad, filtrosActivos, pasaFiltros } from '@/src/components/FiltrosCalidadBar';
 import { ROLE_COORD, ROLE_SUB, ROLE_JEFE } from '@/src/utils/roles';
 
 function hoyISO(): string {
@@ -87,6 +88,7 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
   const puedeEscribir = user?.role !== ROLE_JEFE;
   const [postesOpen, setPostesOpen] = useState(false);
   const [trazOpen, setTrazOpen] = useState(false);
+  const [filtros, setFiltros] = useState<FiltrosCalidad>(FILTROS_VACIOS);
   const puedeBorrarTodo = user?.role === ROLE_COORD || user?.role === ROLE_SUB;
 
   const [loading, setLoading] = useState(true);
@@ -123,16 +125,28 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
 
   // Agrupa por estación/intertramo o por el texto libre `grupo` — igual que el
   // export, que imprime un bloque de diapositivas por cada grupo.
-  const grupos = useMemo(() => {
+  const tituloDe = useCallback((it: ControlCalidad) => {
     const nombre = new Map(nodes.map((n) => [n.id, n.name]));
+    return (it.node_id && nombre.get(it.node_id)) || (it.grupo || '').trim() || 'General';
+  }, [nodes]);
+  // Ubicaciones disponibles para filtrar: las que ya tienen registros.
+  const ubicaciones = useMemo(
+    () => Array.from(new Set(items.map(tituloDe))).sort((a, b) => a.localeCompare(b, 'es', { numeric: true })),
+    [items, tituloDe],
+  );
+  const itemsVisibles = useMemo(
+    () => items.filter((it) => pasaFiltros(it.fecha, tituloDe(it), filtros)),
+    [items, filtros, tituloDe],
+  );
+  const grupos = useMemo(() => {
     const out = new Map<string, ControlCalidad[]>();
-    for (const it of items) {
-      const titulo = (it.node_id && nombre.get(it.node_id)) || (it.grupo || '').trim() || 'General';
+    for (const it of itemsVisibles) {
+      const titulo = tituloDe(it);
       if (!out.has(titulo)) out.set(titulo, []);
       out.get(titulo)!.push(it);
     }
     return Array.from(out.entries());
-  }, [items, nodes]);
+  }, [itemsVisibles, tituloDe]);
 
   async function openEdit(it: ControlCalidad) {
     setDraft({
@@ -385,11 +399,18 @@ export default function ControlCalidadScreen({ projectId }: { projectId: string 
           ) : null}
         </View>
 
+        {items.length > 0 ? (
+          <FiltrosCalidadBar filtros={filtros} onChange={setFiltros} ubicaciones={ubicaciones} total={items.length} mostrados={itemsVisibles.length}
+            etiquetaUbicacion="Estación / ubicación" />
+        ) : null}
+
         {grupos.length === 0 ? (
           <View style={[styles.card, styles.empty]}>
             <Ionicons name="camera-outline" size={22} color={colors.textMuted} />
             <Text style={styles.emptyTxt}>
-              {puedeEscribir
+              {items.length > 0 && filtrosActivos(filtros)
+                ? 'Ningún registro coincide con los filtros.'
+                : puedeEscribir
                 ? 'Aún no hay fotos. Registra cada actividad de control de calidad con su foto, descripción y pie de foto.'
                 : 'Aún no hay registros de control de calidad.'}
             </Text>

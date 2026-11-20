@@ -13,6 +13,7 @@ import { colors, radius, spacing } from '@/src/theme';
 import { Button } from '@/src/components/Button';
 import { confirm } from '@/src/utils/confirm';
 import { downloadBlob } from '@/src/utils/downloadBlob';
+import FiltrosCalidadBar, { FILTROS_VACIOS, FiltrosCalidad, filtrosActivos, pasaFiltros } from '@/src/components/FiltrosCalidadBar';
 import TrazabilidadConcretoEditor, { TRAZ_TIPOS, ollasDe } from '@/src/components/TrazabilidadConcretoEditor';
 
 const MESES = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
@@ -217,6 +218,7 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
   const [abierto, setAbierto] = useState<string | null>(null);
   const [editando, setEditando] = useState<TrazConcreto | null>(null);
   const [creando, setCreando] = useState(false);
+  const [filtros, setFiltros] = useState<FiltrosCalidad>(FILTROS_VACIOS);
   const [mesExport, setMesExport] = useState(mesHoy());
   const [exportando, setExportando] = useState(false);
 
@@ -233,12 +235,22 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
 
   useEffect(() => { if (visible) load(); }, [visible, load]);
 
+  // Ubicaciones registradas (texto libre del formato), sin repetir aunque cambien mayúsculas o espacios.
+  const ubicaciones = useMemo(() => {
+    const vistas = new Map<string, string>();
+    for (const it of items) {
+      const u = (it.ubicacion || '').trim();
+      if (u && !vistas.has(u.toLowerCase())) vistas.set(u.toLowerCase(), u);
+    }
+    return Array.from(vistas.values()).sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
+  }, [items]);
+  const visibles = useMemo(() => items.filter((i) => pasaFiltros(i.fecha, i.ubicacion || '', filtros)), [items, filtros]);
   const cuenta = useMemo(() => {
     const c: Record<string, number> = {};
-    for (const it of items) c[it.tipo] = (c[it.tipo] || 0) + 1;
+    for (const it of visibles) c[it.tipo] = (c[it.tipo] || 0) + 1;
     return c;
-  }, [items]);
-  const filas = useMemo(() => items.filter((i) => i.tipo === tipo), [items, tipo]);
+  }, [visibles]);
+  const filas = useMemo(() => visibles.filter((i) => i.tipo === tipo), [visibles, tipo]);
   const resumen = useMemo(() => ({
     m3: filas.reduce((a, i) => a + num(i.vol_total), 0),
     ollas: filas.reduce((a, i) => a + ollasDe(i).length, 0),
@@ -348,7 +360,13 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
               </Pressable>
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: spacing.md }}>
+            {items.length > 0 ? (
+              <View style={{ marginTop: spacing.sm }}>
+                <FiltrosCalidadBar filtros={filtros} onChange={setFiltros} ubicaciones={ubicaciones} total={items.length} mostrados={visibles.length} />
+              </View>
+            ) : null}
+
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: items.length > 0 ? 0 : spacing.md }}>
               {TRAZ_TIPOS.map((t) => (
                 <Pressable key={t.key} accessibilityRole="button" onPress={() => { setTipo(t.key); setAbierto(null); }}
                   style={[st.chip, tipo === t.key && st.chipOn]}>
@@ -373,7 +391,9 @@ export default function TrazabilidadConcretoModal({ projectId, visible, onClose,
               <View style={st.vacioBox}>
                 <Ionicons name="flask-outline" size={28} color={colors.textMuted} />
                 <Text style={st.vacio}>
-                  {puedeEscribir ? 'Aún no hay colados de este tipo. Importa el Excel del formato DIR-CAL-008.' : 'Aún no hay colados de este tipo.'}
+                  {items.length > 0 && filtrosActivos(filtros)
+                    ? 'Ningún colado de este tipo coincide con los filtros.'
+                    : puedeEscribir ? 'Aún no hay colados de este tipo. Importa el Excel del formato DIR-CAL-008.' : 'Aún no hay colados de este tipo.'}
                 </Text>
               </View>
             ) : null}
