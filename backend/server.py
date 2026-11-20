@@ -8244,6 +8244,70 @@ async def list_traz_concreto(pid: str, tipo: Optional[str] = None, user: dict = 
     return [_traz_public(d) for d in items]
 
 
+class TrazConcretoPatch(BaseModel):
+    tipo: Optional[str] = None
+    ubicacion: Optional[str] = None
+    tipo_elemento: Optional[str] = None
+    elemento: Optional[str] = None
+    fecha: Optional[str] = None
+    vol_total: Optional[str] = None
+    cumplimiento: Optional[str] = None
+    observaciones: Optional[str] = None
+    enc: Optional[Dict[str, str]] = None
+    vol_arribo: Optional[List[str]] = None
+    remisiones: Optional[List[str]] = None
+    unidades: Optional[List[str]] = None
+    hora_salida: Optional[List[str]] = None
+    hora_llegada: Optional[List[str]] = None
+    hora_inicio: Optional[List[str]] = None
+    hora_termino: Optional[List[str]] = None
+    contratista: Optional[Dict[str, List[str]]] = None
+    supervision: Optional[Dict[str, List[str]]] = None
+
+
+def _traz_limpia_lista(v: List[str]) -> List[str]:
+    if len(v) > 60:
+        raise HTTPException(400, "Demasiadas ollas en un colado")
+    return [(x or "").strip()[:60] for x in v]
+
+
+@api.patch("/projects/{pid}/trazabilidad-concreto/{rid}")
+async def update_traz_concreto(pid: str, rid: str, body: TrazConcretoPatch, user: dict = Depends(current_user)):
+    """Edita un colado (texto, ollas y resultados). Captura abierta a cualquier rol de escritura (como el resto del módulo)."""
+    _assert_write_allowed(user)
+    project = await ensure_project_access(user, pid)
+    _ensure_modulo_activo(project, "control_calidad")
+    doc = await db.trazabilidad_concreto.find_one({"id": rid, "project_id": pid}, {"created_by": 1})
+    if not doc:
+        raise HTTPException(404, "Registro no existe")
+    fields = body.model_dump(exclude_unset=True)
+    upd: dict = {}
+    if "tipo" in fields:
+        if fields["tipo"] not in TRAZ_CONCRETO_TIPOS:
+            raise HTTPException(400, "Tipo de colado inválido")
+        upd["tipo"] = fields["tipo"]
+    if "fecha" in fields:
+        upd["fecha"] = _prueba_calidad_fecha(fields["fecha"])
+    for campo in ("ubicacion", "tipo_elemento", "elemento", "vol_total", "cumplimiento"):
+        if campo in fields:
+            upd[campo] = (fields[campo] or "").strip()[:200]
+    if "observaciones" in fields:
+        upd["observaciones"] = (fields["observaciones"] or "").strip()[:4000]
+    if "enc" in fields:
+        upd["enc"] = {k: (fields["enc"][k] or "").strip()[:1000] for k in _TRAZ_ENC_COLS if (fields["enc"].get(k) or "").strip()}
+    for campo in _TRAZ_LISTAS:
+        if campo in fields:
+            upd[campo] = _traz_limpia_lista(fields[campo] or [])
+    for grupo, cols in _TRAZ_RESULTADOS.items():
+        if grupo in fields:
+            src = fields[grupo] or {}
+            upd[grupo] = {k: _traz_limpia_lista(src.get(k) or []) for k in cols}
+    if upd:
+        upd["updated_at"] = datetime.now(timezone.utc)
+        await db.trazabilidad_concreto.update_one({"id": rid}, {"$set": upd})
+    return _traz_public(await db.trazabilidad_concreto.find_one({"id": rid}))
+
+
 @api.delete("/projects/{pid}/trazabilidad-concreto/{rid}")
 async def delete_traz_concreto(pid: str, rid: str, user: dict = Depends(current_user)):
     _assert_write_allowed(user)

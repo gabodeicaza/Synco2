@@ -3463,6 +3463,8 @@ export const api = {
   downloadControlCalidadPdf: (pid: string, rid: string) =>
     _downloadFile(`${BASE}/projects/${pid}/control-calidad/${rid}/pdf`, 'control-calidad.pdf', 'No se pudo descargar el PDF'),
   listTrazConcreto: (pid: string) => request<TrazConcreto[]>('GET', `/projects/${pid}/trazabilidad-concreto`),
+  updateTrazConcreto: (pid: string, rid: string, body: Partial<Omit<TrazConcreto, 'id' | 'project_id' | 'created_by'>>) =>
+    request<TrazConcreto>('PATCH', `/projects/${pid}/trazabilidad-concreto/${rid}`, body),
   deleteTrazConcreto: (pid: string, rid: string) => request<{ ok: boolean }>('DELETE', `/projects/${pid}/trazabilidad-concreto/${rid}`),
   importTrazConcreto: async (pid: string, file: { uri: string; name: string; mimeType?: string | null }) => {
     const fileName = file.name || 'trazabilidad.xlsx';
