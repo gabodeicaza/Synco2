@@ -1,7 +1,8 @@
 // Dirac · Cliente HTTP generico (extraido de api.ts para que
 // utils/offlineQueue.ts pueda reusar `request`/`ApiError` sin generar un
 // import circular con api.ts, que a su vez necesita encolar reportes).
-import { leerToken } from '@/src/utils/sessionKeys';
+import { leerToken, TOKEN_KEY } from '@/src/utils/sessionKeys';
+import { storage } from '@/src/utils/storage';
 import { mensajeDeError } from '@/src/utils/errores';
 
 /**
@@ -54,6 +55,27 @@ export function setAuthTokenCache(token: string | null): void {
   cachedToken = token;
 }
 
+// Sesion deslizante: el backend manda `X-New-Token` cuando al token le queda
+// menos de la mitad de su vigencia. Se guarda para que quien usa la app a diario
+// nunca caduque (antes el token moria a los 7 dias fijos y todo daba "Token invalido").
+async function guardarTokenRenovado(res: Response): Promise<void> {
+  try {
+    const nuevo = res.headers.get('x-new-token');
+    if (!nuevo || nuevo === cachedToken) return;
+    cachedToken = nuevo;
+    await storage.secureSet(TOKEN_KEY, nuevo);
+  } catch {
+    /* si no se guarda, el token actual sigue valiendo hasta su caducidad */
+  }
+}
+
+// Aviso global de sesion vencida (401 con token enviado). auth-context lo registra
+// para mandar al login en vez de dejar al usuario con una sesion muerta.
+let alSesionVencida: (() => void) | null = null;
+export function setOnSesionVencida(fn: (() => void) | null): void {
+  alSesionVencida = fn;
+}
+
 export async function getToken(): Promise<string> {
   if (cachedToken === undefined) {
     cachedToken = (await leerToken()) || null;
@@ -79,7 +101,12 @@ export async function request<T>(method: string, path: string, body?: any): Prom
   const text = await res.text();
   const data = text ? safeJson(text) : null;
 
-  if (!res.ok) {
+  if (res.ok) {
+    if (headers.Authorization) await guardarTokenRenovado(res);
+  } else {
+    if (res.status === 401 && headers.Authorization && !path.startsWith('/auth/')) {
+      try { alSesionVencida?.(); } catch { /* noop */ }
+    }
     const msg = (data && (data as any).detail) || `HTTP ${res.status}`;
     throw new ApiError(res.status, mensajeDeError(msg));
   }

@@ -6,7 +6,7 @@ import {
   leerToken,
   leerUsuarioCacheado,
 } from '@/src/utils/sessionKeys';
-import { api, setAuthTokenCache, User } from '@/src/api';
+import { api, ApiError, setAuthTokenCache, setOnSesionVencida, User } from '@/src/api';
 import {
   registerForPushNotificationsAsync,
   clearCachedPushToken,
@@ -35,11 +35,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const me = await api.me();
       setUser(me);
       await guardarUsuarioCacheado(JSON.stringify(me));
-    } catch {
+    } catch (e) {
+      // Solo una respuesta 401 invalida la sesion. Un fallo de red al abrir la
+      // app (sin senal en obra) ya no cierra la sesion ni borra el token.
+      if (e instanceof ApiError && e.status === 401) {
+        setUser(null);
+        setAuthTokenCache(null);
+        await borrarSesion();
+      }
+    }
+  }, []);
+
+  // Token vencido o revocado en cualquier llamada: volver al login.
+  useEffect(() => {
+    setOnSesionVencida(() => {
       setUser(null);
       setAuthTokenCache(null);
-      await borrarSesion();
-    }
+      void borrarSesion();
+    });
+    return () => setOnSesionVencida(null);
   }, []);
 
   useEffect(() => {

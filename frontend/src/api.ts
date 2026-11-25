@@ -4,7 +4,7 @@ import { Alert, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { storage } from '@/src/utils/storage';
 import { mensajeDeError } from '@/src/utils/errores';
-import { BACKEND_URL, BASE, ApiError, setAuthTokenCache, request, safeJson, getToken, authHeader } from '@/src/httpClient';
+import { BACKEND_URL, BASE, ApiError, setAuthTokenCache, setOnSesionVencida, request, safeJson, getToken, authHeader } from '@/src/httpClient';
 import { generateClientId, enqueueReport, isLikelyOnline } from '@/src/utils/offlineQueue';
 import { generateAvanceClientId, enqueueAvance, isAvanceLikelyOnline } from '@/src/utils/avanceQueue';
 import { enqueueCustomRecord, generateCustomClientId, isCustomLikelyOnline } from '@/src/utils/customRecordQueue';
@@ -150,7 +150,7 @@ export type CapImportPlantilla = {
   id: string; nombre: string; tipo: CapImportTipo; mapeo: Record<string, string>; header_row: number; opciones: Record<string, any>;
 };
 
-export { BACKEND_URL, BASE, ApiError, setAuthTokenCache };
+export { BACKEND_URL, BASE, ApiError, setAuthTokenCache, setOnSesionVencida };
 
 /**
  * Normaliza el objeto que va a `FormData.append` en React Native (Android/iOS)

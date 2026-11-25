@@ -50,7 +50,7 @@ import jwt
 import bcrypt
 import openpyxl
 from dotenv import load_dotenv
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query, UploadFile, File
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Query, UploadFile, File, Response
 from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.middleware.cors import CORSMiddleware
@@ -107,7 +107,7 @@ MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
 JWT_SECRET = os.environ["JWT_SECRET"]
 JWT_ALGORITHM = os.environ.get("JWT_ALGORITHM", "HS256")
-JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "10080"))
+JWT_EXPIRE_MINUTES = int(os.environ.get("JWT_EXPIRE_MINUTES", "43200"))  # 30 dias; se renueva solo (ver current_user)
 # Sin valor por defecto: si la variable no está definida, /admin/bootstrap queda desactivado
 # (un secreto por defecto escrito en el repositorio permitiría crear un Coordinador General).
 BOOTSTRAP_SECRET = os.environ.get("BOOTSTRAP_SECRET", "")
@@ -1991,17 +1991,30 @@ def make_token(user_id: str) -> str:
     return jwt.encode({"sub": user_id, "exp": exp}, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 
-async def current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> dict:
+async def current_user(
+    response: Response,
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer),
+) -> dict:
     if not creds:
         raise HTTPException(401, "Token requerido")
     try:
         payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         uid = payload.get("sub")
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(401, "Tu sesión caducó. Vuelve a iniciar sesión.")
     except jwt.PyJWTError:
         raise HTTPException(401, "Token inválido")
     u = await db.users.find_one({"id": uid})
     if not u or u.get("deleted_at"):
         raise HTTPException(401, "Usuario no existe")
+    # Sesion deslizante: pasada la mitad de la vigencia se entrega un token
+    # nuevo en X-New-Token. Quien usa la app a diario nunca caduca.
+    try:
+        exp = payload.get("exp")
+        if exp and (exp - datetime.now(timezone.utc).timestamp()) < JWT_EXPIRE_MINUTES * 30:
+            response.headers["X-New-Token"] = make_token(uid)
+    except Exception:
+        pass
     u.pop("_id", None)
     u.pop("password", None)
     return u
@@ -52125,4 +52138,5 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-New-Token"],
 )
