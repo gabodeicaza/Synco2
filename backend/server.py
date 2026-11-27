@@ -8835,6 +8835,25 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
     return datos
 
 
+def _reporte_dir_pendientes(ys: list) -> list:
+    """Pendientes en cada punto (x equiespaciadas) para una curva suave monótona (Fritsch–Carlson):
+    la curva pasa por los datos y no inventa picos ni valles entre dos días."""
+    n = len(ys)
+    if n < 2:
+        return [0.0] * n
+    d = [ys[i + 1] - ys[i] for i in range(n - 1)]
+    m = [d[0]] + [0.0 if d[i - 1] * d[i] <= 0 else (d[i - 1] + d[i]) / 2 for i in range(1, n - 1)] + [d[-1]]
+    for i in range(n - 1):
+        if d[i] == 0:
+            m[i] = m[i + 1] = 0.0
+            continue
+        a, b = m[i] / d[i], m[i + 1] / d[i]
+        if a * a + b * b > 9:
+            t = 3 / (a * a + b * b) ** 0.5
+            m[i], m[i + 1] = t * a * d[i], t * b * d[i]
+    return m
+
+
 def _reporte_dir_pdf(d: dict) -> bytes:
     """PDF A4 vertical con el resumen del día. Bloqueante (reportlab/PIL): llamar con asyncio.to_thread."""
     from reportlab.lib.pagesizes import A4
@@ -8916,38 +8935,61 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             x += 36 + len(nombre) * 4.2
         return dib
 
-    def barras_dibujo(titulo, dias, valores, color):
-        """Barras por día; un día sin captura se marca "s/d" (no es cero)."""
-        from reportlab.graphics.shapes import Drawing, Line, String, Rect
+    def linea_dibujo(titulo, dias, valores, color):
+        """Línea suavizada por día. Un día sin captura se marca "s/d" y corta la línea (no es cero)."""
+        from reportlab.graphics.shapes import Drawing, Line, String, Rect, Circle, Path
         ancho, alto = W / 2 - 6, 4.8 * cm
         dib = Drawing(ancho, alto)
-        izq, abajo, arriba = 2, 24, 18
+        izq, abajo, arriba = 2, 24, 26
         pw, ph = ancho - 2 * izq, alto - abajo - arriba
-        tope = max((v for v in valores if v is not None), default=0) or 1
+        con_dato = [v for v in valores if v is not None]
         previos = [v for v in valores[:-1] if v is not None][-REPORTE_DIR_DIAS_PROMEDIO:]
-        dib.add(String(izq, alto - 9, titulo, fontName="Times-Bold", fontSize=9.5, fillColor=AZUL))
+        # La escala se ajusta al rango de los datos (no arranca en cero) para que se vean los cambios.
+        minimo, maximo = min(con_dato, default=0), max(con_dato, default=1)
+        holgura = max((maximo - minimo) * 0.25, maximo * 0.05, 1)
+        base_y = max(0, minimo - holgura)
+        rango = (maximo + holgura * 0.4 - base_y) or 1
         paso = pw / max(len(dias), 1)
-        for i, (dia, v) in enumerate(zip(dias, valores)):
-            x = izq + i * paso
-            medio = x + paso / 2
-            if v is None:
-                dib.add(String(medio, abajo + 3, "s/d", fontName="Times-Italic", fontSize=6, textAnchor="middle", fillColor=GRIS))
-            else:
-                h = ph * v / tope
-                hoy = i == len(dias) - 1
-                dib.add(Rect(x + 1.5, abajo, paso - 3, h, strokeColor=None, fillColor=HexColor(color if hoy else "#B4BCCB")))
-                # La cifra va en la base de la barra para que la línea de promedio no la tache.
-                dentro = h >= 11
-                dib.add(String(medio, abajo + 3 if dentro else abajo + h + 2, f"{v:g}", fontName="Times-Bold", fontSize=6.5,
-                               textAnchor="middle", fillColor=white if hoy and dentro else HexColor("#111111")))
-            dib.add(String(medio, abajo - 9, str(dia.day), fontName="Times-Roman", fontSize=6.5, textAnchor="middle", fillColor=GRIS))
+        px = lambda i: izq + paso * (i + 0.5)  # noqa: E731
+        py = lambda v: abajo + ph * (v - base_y) / rango  # noqa: E731
+        dib.add(String(izq, alto - 9, titulo, fontName="Times-Bold", fontSize=9.5, fillColor=AZUL))
         dib.add(Line(izq, abajo, izq + pw, abajo, strokeColor=LINEA, strokeWidth=0.6))
         nota = f"{dias[0].day} {_RD_MESES[dias[0].month - 1][:3]} – {dias[-1].day} {_RD_MESES[dias[-1].month - 1][:3]}"
         if previos:
             promedio = sum(previos) / len(previos)
-            y = abajo + ph * promedio / tope
-            dib.add(Line(izq, y, izq + pw, y, strokeColor=HexColor("#111111"), strokeWidth=0.7, strokeDashArray=[3, 2]))
-            nota += f" · línea: promedio previo ({promedio:.0f})"
+            dib.add(Line(izq, py(promedio), izq + pw, py(promedio), strokeColor=GRIS, strokeWidth=0.6, strokeDashArray=[3, 2]))
+            nota += f" · punteada: promedio previo ({promedio:.0f})"
+        tramos, tramo = [], []
+        for i, v in enumerate(valores):
+            if v is None:
+                tramos.append(tramo)
+                tramo = []
+                dib.add(String(px(i), abajo + 3, "s/d", fontName="Times-Italic", fontSize=6, textAnchor="middle", fillColor=GRIS))
+            else:
+                tramo.append((i, v))
+        for t in tramos + [tramo]:
+            if len(t) < 2:
+                continue
+            xs, ys = [px(i) for i, _v in t], [py(v) for _i, v in t]
+            m = _reporte_dir_pendientes(ys)
+            camino = Path(strokeColor=HexColor(color), strokeWidth=1.6, fillColor=None, strokeLineCap=1)
+            camino.moveTo(xs[0], ys[0])
+            for k in range(len(t) - 1):
+                h = (xs[k + 1] - xs[k]) / 3
+                camino.curveTo(xs[k] + h, ys[k] + m[k] / 3, xs[k + 1] - h, ys[k + 1] - m[k + 1] / 3, xs[k + 1], ys[k + 1])
+            dib.add(camino)
+        for i, (dia, v) in enumerate(zip(dias, valores)):
+            hoy = i == len(dias) - 1
+            dib.add(String(px(i), abajo - 9, str(dia.day), fontName="Times-Bold" if hoy else "Times-Roman",
+                           fontSize=6.5, textAnchor="middle", fillColor=GRIS))
+            if v is None:
+                continue
+            dib.add(Circle(px(i), py(v), 2.6 if hoy else 1.5, fillColor=HexColor(color), strokeColor=None))
+            etiqueta = f"{v:g}"
+            medio = len(etiqueta) * 1.7 + 0.8
+            dib.add(Rect(px(i) - medio, py(v) + 3.5, 2 * medio, 6.5, fillColor=white, strokeColor=None))
+            dib.add(String(px(i), py(v) + 4.5, etiqueta, fontName="Times-Bold" if hoy else "Times-Roman", fontSize=6.5,
+                           textAnchor="middle", fillColor=HexColor(color if hoy else "#111111")))
         dib.add(String(izq, 3, nota, fontName="Times-Italic", fontSize=7, fillColor=GRIS))
         return dib
 
@@ -8973,8 +9015,8 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             out += [Spacer(1, 6), t]
         fz = d.get("fuerza")
         if fz and fz.get("dias"):
-            lado = Table([[barras_dibujo("Personal en obra", fz["dias"], fz["serie_personal"], "#1F3864"),
-                           barras_dibujo("Equipo y maquinaria", fz["dias"], fz["serie_equipo"], "#C55A11")]], colWidths=[W / 2] * 2)
+            lado = Table([[linea_dibujo("Personal en obra", fz["dias"], fz["serie_personal"], "#1F3864"),
+                           linea_dibujo("Equipo y maquinaria", fz["dias"], fz["serie_equipo"], "#C55A11")]], colWidths=[W / 2] * 2)
             lado.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
             out += [sec("Tendencia de personal y equipo"), lado]
         if av.get("curva"):

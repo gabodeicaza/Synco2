@@ -65,6 +65,17 @@ def test_variacion_ignora_dias_sin_dato():
     assert server._reporte_dir_variacion([None, 50]) is None
 
 
+def test_curva_suave_no_inventa_picos():
+    ys = [10, 10, 40, 41, 5, 6]
+    m = server._reporte_dir_pendientes(ys)
+    for i in range(len(ys) - 1):
+        p0, p1, p2, p3 = ys[i], ys[i] + m[i] / 3, ys[i + 1] - m[i + 1] / 3, ys[i + 1]
+        for k in range(21):
+            u = k / 20
+            y = (1 - u) ** 3 * p0 + 3 * (1 - u) ** 2 * u * p1 + 3 * (1 - u) * u ** 2 * p2 + u ** 3 * p3
+            assert min(p0, p3) - 1e-9 <= y <= max(p0, p3) + 1e-9
+
+
 def test_indicador_sin_dato_hoy_no_es_cero():
     d = _datos()
     d["fuerza"]["serie_personal"][-1] = None
