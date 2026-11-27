@@ -702,6 +702,25 @@ class ProjectPatch(BaseModel):
     confirmar_cambio_tipo_contrato: bool = False
 
 
+def _equipo_texto(s: Any) -> Any:
+    """Equipo reportado sin los separadores del formato "Nombre :: Marca :: Modelo :: Serie":
+    "2 Roscadora ::  ::  ::" -> "2 Roscadora"; con datos, "Roscadora · RIDGID · 535a"."""
+    if not isinstance(s, str) or "::" not in s:
+        return s
+    return " · ".join(p.strip() for p in s.split("::") if p.strip())
+
+
+def _equipo_catalogo(s: Any) -> Any:
+    """Entrada de la lista de Equipo del proyecto sin separadores vacíos al final. Los de en medio
+    se conservan porque la posición dice si el dato es marca, modelo o serie."""
+    if not isinstance(s, str) or "::" not in s:
+        return s
+    partes = [p.strip() for p in s.split("::")]
+    while partes and not partes[-1]:
+        partes.pop()
+    return " :: ".join(partes)
+
+
 class ProjectOut(BaseModel):
     id: str
     name: str
@@ -721,6 +740,12 @@ class ProjectOut(BaseModel):
     contratos_list: List[str] = Field(default_factory=list)
     categorias_personal: List[str] = Field(default_factory=list)
     categorias_equipo: List[str] = Field(default_factory=list)
+
+    @field_validator("categorias_equipo")
+    @classmethod
+    def _v_equipo(cls, v: List[str]) -> List[str]:
+        return [_equipo_catalogo(e) for e in v]
+
     minuta_code_prefix: Optional[str] = None
     whatsapp_group_id: Optional[str] = None
     # Plantillas de exportación (rutas relativas dentro del backend). None si no hay.
@@ -1544,6 +1569,12 @@ class ReportIn(BaseModel):
     # Fallback al campo `observaciones` general si no se rellena.
     photo_captions: List[str] = Field(default_factory=list)
     files: List[dict] = Field(default_factory=list)  # [{filename, mime, data_base64}]
+
+    @field_validator("equipment")
+    @classmethod
+    def _v_equipo(cls, v: List[str]) -> List[str]:
+        return [_equipo_texto(e) for e in v]
+
     # Lecturas numéricas (P/U) – específicas del flujo Especialista v2.
     primera_lectura: Optional[float] = None
     ultima_lectura: Optional[float] = None
@@ -1601,6 +1632,12 @@ class ReportOut(BaseModel):
         # string único en Mongo; esto lo convierte a lista en la respuesta
         # sin necesidad de migrar la colección completa.
         return _normalize_severidad_list(v)
+
+    @field_validator("equipment")
+    @classmethod
+    def _v_equipo(cls, v: List[str]) -> List[str]:
+        return [_equipo_texto(e) for e in v]  # limpia también lo guardado antes
+
     contratista: Optional[str] = None
     personnel: List[str] = Field(default_factory=list)
     equipment: List[str] = Field(default_factory=list)
@@ -4610,7 +4647,7 @@ async def get_project(pid: str, user: dict = Depends(current_user)):
     p.setdefault("contratistas_list", [])
     p.setdefault("contratos_list", [])
     p.setdefault("categorias_personal", [])
-    p.setdefault("categorias_equipo", [])
+    p["categorias_equipo"] = [_equipo_catalogo(e) for e in p.get("categorias_equipo") or []]
     p.setdefault("objeto_contrato", None)
     p.setdefault("datos_contrato", {})
     p.setdefault("cliente_principal", None)
@@ -4831,7 +4868,7 @@ def _project_public(p: dict) -> dict:
     p.setdefault("contratistas_list", [])
     p.setdefault("contratos_list", [])
     p.setdefault("categorias_personal", [])
-    p.setdefault("categorias_equipo", [])
+    p["categorias_equipo"] = [_equipo_catalogo(e) for e in p.get("categorias_equipo") or []]
     p.setdefault("objeto_contrato", None)
     p.setdefault("datos_contrato", {})
     p.setdefault("cliente_principal", None)
@@ -18877,7 +18914,7 @@ def _whatsapp_texto_reporte(
     if doc.get("captura_personal") is not False:
         secciones.append("Personal:\n" + ("\n".join(doc.get("personnel") or []) or "-"))
     if doc.get("captura_equipo") is not False:
-        secciones.append("Equipo:\n" + ("\n".join(doc.get("equipment") or []) or "-"))
+        secciones.append("Equipo:\n" + ("\n".join(map(_equipo_texto, doc.get("equipment") or [])) or "-"))
     extras = doc.get("campos_extra") or []
     if extras:
         secciones.append("\n".join(_campo_extra_texto(c) for c in extras))
@@ -19683,7 +19720,7 @@ def _ft_nombre_reportado(desc: str, catalogo: dict) -> str:
     """Nombre con el que se cruza lo reportado. El menú de equipo guarda "Nombre :: Marca ::
     Modelo :: Serie": solo cuenta el nombre. El sufijo "(...)" se quita únicamente si el nombre
     completo no está en el catálogo (hay equipos cuyo nombre oficial termina en paréntesis)."""
-    base = _ft_norm((desc or "").split("::")[0])
+    base = _ft_norm(re.split(r"::| · ", desc or "")[0])
     return base if _ft_key(base) in catalogo else _ft_limpia_nombre(base)
 
 
@@ -20504,6 +20541,7 @@ async def list_reports(pid: str, user: dict = Depends(current_user)):
         it.pop("_id", None)
         it["severidad"] = _normalize_severidad_list(it.get("severidad"))
         it["gravedad"] = _normalize_gravedad(it.get("gravedad"))
+        it["equipment"] = [_equipo_texto(e) for e in it.get("equipment") or []]
     return items
 
 
@@ -20791,7 +20829,7 @@ async def reports_feed(
             "gravedad": _normalize_gravedad(it.get("gravedad")),
             "actividades_items": _normalize_actividades_items(it.get("actividades_items")),
             "personnel": it.get("personnel") or [],
-            "equipment": it.get("equipment") or [],
+            "equipment": [_equipo_texto(e) for e in it.get("equipment") or []],
             "captured_by": it.get("captured_by"),
             "captured_by_name": it.get("captured_by_name"),
             "actividades": it.get("actividades"),
@@ -21049,6 +21087,7 @@ async def get_report(rid: str, user: dict = Depends(current_user)):
     await fotos_store.hidratar_uno(db, r)
     r["severidad"] = _normalize_severidad_list(r.get("severidad"))
     r["gravedad"] = _normalize_gravedad(r.get("gravedad"))
+    r["equipment"] = [_equipo_texto(e) for e in r.get("equipment") or []]
     return r
 
 
@@ -38083,7 +38122,7 @@ def _build_fotos_docx_bytes(entries: list, project_name: str, fechas_label: str,
             if r.get("personnel"):
                 _row(tbl, "Personal", ", ".join(str(x) for x in r["personnel"]))
             if r.get("equipment"):
-                _row(tbl, "Equipo", ", ".join(str(x) for x in r["equipment"]))
+                _row(tbl, "Equipo", ", ".join(str(_equipo_texto(x)) for x in r["equipment"]))
 
     if not pages:
         ep = doc.add_paragraph()
