@@ -19724,6 +19724,13 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = 
     for d in manuales:  # lo importado desde Excel también forma parte del catálogo (en todos los meses)
         if d.get("categoria") in nombres and d.get("nombre") and not (d["categoria"] == "maquinaria" and solo_lista):
             nombres[d["categoria"]].setdefault(_ft_key(d["nombre"]), d["nombre"])
+    mes_txt = f"{y:04d}-{m:02d}"
+    # Lo importado con cantidades en ESTE mes sale siempre, aunque no esté en la lista de Equipo
+    # (histórico previo). Fuera de ese mes no agrega filas.
+    for d in manuales:
+        if (d.get("mes") == mes_txt and d.get("categoria") == "maquinaria" and d.get("nombre")
+                and any((d.get("dias") or {}).values())):
+            nombres["maquinaria"].setdefault(_ft_key(d["nombre"]), d["nombre"])
     out: dict = {cat: {n: {} for n in d.values()} for cat, d in nombres.items()}
     cur = db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}},
                           {"created_at": 1, "personnel": 1, "equipment": 1,
@@ -19750,7 +19757,6 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = 
                     por_reporte[r.get("id")] = (previo + qty, r.get("node_id"), r.get("captured_by_name"))
     # Lo importado desde Excel del mes manda sobre lo derivado de los reportes, solo en los
     # días que el archivo trae (no se suma, para no contar doble).
-    mes_txt = f"{y:04d}-{m:02d}"
     for d in manuales:
         if d.get("mes") != mes_txt or d.get("categoria") not in out:
             continue
@@ -20308,13 +20314,45 @@ def _ft_parse_hoja_xlsx(ws, y: int, m: int) -> dict:
     return {n: {d: v for d, v in f.items() if d in con_datos} for n, f in out.items()}
 
 
+def _ft_parse_materiales_xlsx(ws) -> list:
+    """Hoja "tabla material": bloques con encabezado "ESTACIÓN | Descripción del insumo | Unidad |
+    Total"; el nombre de la estación viene solo en el primer renglón de cada bloque. Solo regresa
+    renglones con cantidad."""
+    cols, estacion = None, ""
+    filas: dict = {}
+    for r in ws.iter_rows(values_only=True):
+        claves = [_ft_key(v) if isinstance(v, str) else "" for v in r]
+        desc = next((j for j, k in enumerate(claves) if k.startswith("descripcion")), None)
+        if desc is not None and "unidad" in claves and "total" in claves:
+            est = next((j for j, k in enumerate(claves) if k == "estacion"), None)
+            if est is not None:
+                cols, estacion = (est, desc, claves.index("unidad"), claves.index("total")), ""
+                continue
+        if cols is None:
+            continue
+        ce, ci, cu, ct = (r[j] if j < len(r) else None for j in cols)
+        if ce is not None and str(ce).strip():
+            estacion = _ft_norm(str(ce))
+        insumo = _ft_norm(str(ci)) if ci is not None else ""
+        if not estacion or not insumo or not isinstance(ct, (int, float)) or isinstance(ct, bool) or not ct:
+            continue
+        unidad = _ft_norm(str(cu)) if cu is not None else ""
+        fila = filas.setdefault((_ft_key(estacion), _ft_key(insumo), _ft_key(unidad)),
+                                {"estacion": estacion, "insumo": insumo, "unidad": unidad, "cantidad": 0})
+        fila["cantidad"] += ct
+    if cols is None:
+        raise HTTPException(400, f'La hoja "{ws.title}" no tiene el encabezado "ESTACIÓN / Descripción del insumo"')
+    return list(filas.values())
+
+
 @api.post("/projects/{pid}/fuerza-trabajo/importar-xlsx")
 async def ft_importar_xlsx(pid: str, mes: str, solo_validar: bool = False,
                            file: UploadFile = File(...),
                            user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
-    """Carga personal y maquinaria (lista + cantidad por día) desde el Excel A4.1 del mes.
-    Reemplaza solo lo previamente importado de ese mes (no toca reportes); en los días que
-    trae el archivo, estos valores mandan sobre los derivados de los reportes."""
+    """Carga personal y maquinaria (lista + cantidad por día) y materiales desde el Excel A4.1
+    del mes. Reemplaza solo lo previamente importado de ese mes (no toca reportes ni materiales
+    capturados a mano); en los días que trae el archivo, estos valores mandan sobre los
+    derivados de los reportes."""
     await ensure_project_access(user, pid)
     y, m, _ = _ft_parse_mes(mes)
     contenido = await file.read()
@@ -20325,24 +20363,47 @@ async def ft_importar_xlsx(pid: str, mes: str, solo_validar: bool = False,
     except Exception:
         raise HTTPException(400, "No se pudo leer el Excel")
     hojas = {"personal": None, "maquinaria": None}
+    hoja_material = None
     for ws in wb.worksheets:
         t = ws.title.lower()
         if "personal" in t:
             hojas["personal"] = ws
         elif "maquinaria" in t:
             hojas["maquinaria"] = ws
-    if not any(hojas.values()):
-        raise HTTPException(400, 'El libro debe tener hojas "tabla PERSONAL" y/o "tabla maquinaria"')
+        elif "material" in t:
+            hoja_material = ws
+    if not any(hojas.values()) and hoja_material is None:
+        raise HTTPException(400, 'El libro debe tener hojas "tabla PERSONAL", "tabla maquinaria" o "tabla material"')
     datos = {cat: _ft_parse_hoja_xlsx(ws, y, m) for cat, ws in hojas.items() if ws is not None}
+    materiales = _ft_parse_materiales_xlsx(hoja_material) if hoja_material is not None else None
+    proy = await db.projects.find_one({"id": pid}, {"categorias_equipo": 1}) or {}
+    lista_equipo = {_ft_key(str(it).split("::")[0]) for it in (proy.get("categorias_equipo") or [])} - {""}
     ahora = datetime.now(timezone.utc).isoformat()
     resumen: dict = {}
     for cat, filas in datos.items():
         base = {_ft_key(n) for n in (_FT_CAT_PERSONAL if cat == "personal" else _FT_CAT_MAQUINARIA)}
         resumen[cat] = {
             "filas": len(filas),
+            "con_datos": sum(1 for f in filas.values() if any(f.values())),
+            "total": sum(sum(f.values()) for f in filas.values()),
+            "fuera_de_lista": sorted(n for n, f in filas.items() if any(f.values()) and _ft_key(n) not in lista_equipo)
+            if cat == "maquinaria" and lista_equipo else [],
             "nuevas_en_catalogo": sorted(n for n in filas if _ft_key(n) not in base),
             "total_por_dia": {str(d): sum(f.get(d, 0) for f in filas.values())
                               for d in sorted({d for f in filas.values() for d in f})},
+        }
+    nuevos_materiales: list = []
+    if materiales is not None:
+        previos = await db.materiales_ft.find({"project_id": pid, "mes": mes}, {"_id": 0}).to_list(length=20000)
+
+        def clave(d: dict) -> tuple:
+            return _ft_key(d["estacion"]), _ft_key(d["insumo"]), _ft_key(d.get("unidad") or "")
+
+        a_mano = {clave(d) for d in previos if not d.get("importado")}  # lo capturado en el hub se respeta
+        nuevos_materiales = [x for x in materiales if clave(x) not in a_mano]
+        resumen["material"] = {
+            "filas": len(nuevos_materiales),
+            "omitidos": [f'{x["estacion"]}: {x["insumo"]}' for x in materiales if clave(x) in a_mano],
         }
     if solo_validar:
         return {"mes": mes, "aplicado": False, "resumen": resumen}
@@ -20354,6 +20415,13 @@ async def ft_importar_xlsx(pid: str, mes: str, solo_validar: bool = False,
                 for n, f in filas.items()]
         if docs:
             await db.fuerza_trabajo_manual.insert_many(docs)
+    if materiales is not None:
+        await db.materiales_ft.delete_many({"project_id": pid, "mes": mes, "importado": True})
+        n = await db.materiales_ft.count_documents({"project_id": pid, "mes": mes})
+        docs = [{"id": str(uuid.uuid4()), "project_id": pid, "mes": mes, **x, "orden": n + i, "importado": True,
+                 "created_at": ahora, "creado_por": user["id"]} for i, x in enumerate(nuevos_materiales)]
+        if docs:
+            await db.materiales_ft.insert_many(docs)
     return {"mes": mes, "aplicado": True, "resumen": resumen}
 
 

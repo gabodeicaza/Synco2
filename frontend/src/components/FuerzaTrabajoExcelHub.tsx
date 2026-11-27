@@ -8,7 +8,8 @@ import {
   ActivityIndicator, Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { api, MaterialFT } from '@/src/api';
+import * as DocumentPicker from 'expo-document-picker';
+import { api, ImportFTResp, MaterialFT } from '@/src/api';
 import { colors, radius, spacing } from '@/src/theme';
 import { useAuth } from '@/src/auth-context';
 import { ROLE_COORD, ROLE_SUB } from '@/src/utils/roles';
@@ -31,6 +32,9 @@ export function FuerzaTrabajoExcelHub({ projectId }: { projectId: string }) {
   const [insumo, setInsumo] = useState('');
   const [unidad, setUnidad] = useState('');
   const [cantidad, setCantidad] = useState('');
+  const [importando, setImportando] = useState(false);
+  const [previa, setPrevia] = useState<{ file: DocumentPicker.DocumentPickerAsset; datos: ImportFTResp } | null>(null);
+  const [avisoImport, setAvisoImport] = useState('');
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -44,6 +48,8 @@ export function FuerzaTrabajoExcelHub({ projectId }: { projectId: string }) {
   }, [projectId, mes]);
 
   useEffect(() => { if (abierto) cargar(); }, [abierto, cargar]);
+  // La vista previa pertenece a un mes: al cambiarlo se descarta.
+  useEffect(() => { setPrevia(null); setAvisoImport(''); }, [mes]);
 
   const grupos = useMemo(() => {
     const m = new Map<string, MaterialFT[]>();
@@ -108,6 +114,38 @@ export function FuerzaTrabajoExcelHub({ projectId }: { projectId: string }) {
     }
   }
 
+  async function elegirArchivo() {
+    if (importando) return;
+    setAvisoImport('');
+    try {
+      const r = await DocumentPicker.getDocumentAsync({ type: [XLSX_MIME], copyToCacheDirectory: true });
+      if (r.canceled || !r.assets?.[0]) return;
+      setImportando(true);
+      setPrevia(null);
+      const file = r.assets[0];
+      setPrevia({ file, datos: await api.importarFuerzaTrabajoXlsx(projectId, mes, file, true) });
+    } catch (e: any) {
+      setAvisoImport(e?.message || 'No se pudo leer el archivo');
+    } finally {
+      setImportando(false);
+    }
+  }
+
+  async function confirmarImport() {
+    if (!previa || importando) return;
+    setImportando(true);
+    try {
+      await api.importarFuerzaTrabajoXlsx(projectId, previa.datos.mes, previa.file, false);
+      setPrevia(null);
+      setAvisoImport('Excel importado. Descarga el Excel del mes para revisarlo.');
+      await cargar();
+    } catch (e: any) {
+      setAvisoImport(e?.message || 'No se pudo importar');
+    } finally {
+      setImportando(false);
+    }
+  }
+
   const mesLabel = dayjs(`${mes}-01`).format('MMMM YYYY');
 
   return (
@@ -144,6 +182,49 @@ export function FuerzaTrabajoExcelHub({ projectId }: { projectId: string }) {
               {exportando ? <ActivityIndicator color="#fff" /> : <Ionicons name="download-outline" size={18} color="#fff" />}
               <Text style={styles.btnExportTxt}>Descargar Excel de {mesLabel}</Text>
             </Pressable>
+
+            <Pressable style={[styles.btnImportar, importando && { opacity: 0.6 }]} onPress={elegirArchivo} disabled={importando} accessibilityRole="button">
+              {importando ? <ActivityIndicator color={colors.primary} /> : <Ionicons name="cloud-upload-outline" size={18} color={colors.primary} />}
+              <Text style={styles.btnAbrirTxt}>Importar Excel de {mesLabel}</Text>
+            </Pressable>
+            {avisoImport ? <Text style={styles.nota}>{avisoImport}</Text> : null}
+
+            {previa ? (
+              <View style={styles.card}>
+                <Text style={styles.cardTitulo}>Vista previa: {previa.file.name} → {mesLabel}</Text>
+                {([['Personal', previa.datos.resumen.personal], ['Maquinaria', previa.datos.resumen.maquinaria]] as const).map(([titulo, hoja]) => (
+                  hoja ? (
+                    <Text key={titulo} style={styles.itemTxt}>
+                      {titulo}: {hoja.con_datos} de {hoja.filas} filas con datos, total {hoja.total}
+                    </Text>
+                  ) : null
+                ))}
+                {previa.datos.resumen.material ? (
+                  <Text style={styles.itemTxt}>Material: {previa.datos.resumen.material.filas} renglones</Text>
+                ) : null}
+                {previa.datos.resumen.maquinaria?.fuera_de_lista.length ? (
+                  <Text style={styles.itemSub}>
+                    No están en tu lista de Equipo (saldrán solo en el Excel de este mes): {previa.datos.resumen.maquinaria.fuera_de_lista.join(', ')}
+                  </Text>
+                ) : null}
+                {previa.datos.resumen.material?.omitidos.length ? (
+                  <Text style={styles.itemSub}>
+                    Ya capturados a mano, no se sobrescriben: {previa.datos.resumen.material.omitidos.join(', ')}
+                  </Text>
+                ) : null}
+                <Text style={styles.itemSub}>
+                  En los días que trae el archivo, sus cantidades sustituyen a las de los reportes. Reemplaza lo importado antes para este mes.
+                </Text>
+                <View style={styles.fila}>
+                  <Pressable style={styles.btnGuardar} onPress={confirmarImport} disabled={importando} accessibilityRole="button">
+                    <Text style={styles.btnGuardarTxt}>Confirmar importación</Text>
+                  </Pressable>
+                  <Pressable style={styles.btnCancelar} onPress={() => setPrevia(null)} accessibilityRole="button">
+                    <Text style={styles.btnCancelarTxt}>Cancelar</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
 
             <Text style={styles.seccion}>{editId ? 'Editar material' : 'Agregar material'}</Text>
             <TextInput style={styles.input} placeholder="Estación (ej. ESTACIÓN 2. CANTERA)" value={estacion} onChangeText={setEstacion} />
@@ -217,6 +298,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary, borderRadius: radius.md, paddingVertical: 12,
   },
   btnExportTxt: { color: '#fff', fontWeight: '800', fontSize: 14 },
+  btnImportar: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    borderWidth: 1, borderColor: colors.primary, borderRadius: radius.md, paddingVertical: 11, backgroundColor: colors.surface,
+  },
   seccion: { marginTop: spacing.md, fontWeight: '800', color: colors.text, fontSize: 14 },
   input: {
     borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface,

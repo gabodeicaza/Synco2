@@ -46,6 +46,13 @@ async function _downloadFile(url: string, filenameFallback: string, errorFallbac
 // `request`/`ApiError` sin generar un import circular). Se re-exportan para
 // que auth-context.tsx y coordinators.tsx no necesiten cambiar su import.
 // Asistencia: una fila por persona del proyecto y un registro por "userId|AAAA-MM-DD".
+export interface ImportFTHoja { filas: number; con_datos: number; total: number; fuera_de_lista: string[] }
+export interface ImportFTResp {
+  mes: string;
+  aplicado: boolean;
+  resumen: { personal?: ImportFTHoja; maquinaria?: ImportFTHoja; material?: { filas: number; omitidos: string[] } };
+}
+
 export type MaterialFTInput = { mes: string; estacion: string; insumo: string; unidad: string; cantidad: number };
 export type MaterialFT = MaterialFTInput & { id: string; project_id: string };
 export type AsistenciaEstado = 'asistio' | 'justificada' | 'falta';
@@ -3200,6 +3207,24 @@ export const api = {
   // Fuerza de Trabajo → Excel mensual (personal + maquinaria de los reportes + materiales del hub).
   downloadFuerzaTrabajoXlsx: (pid: string, mes: string) =>
     _downloadFile(`${BASE}/projects/${pid}/fuerza-trabajo/export.xlsx?mes=${mes}`, `fuerza_de_trabajo_${mes}.xlsx`, 'Error al exportar la fuerza de trabajo'),
+  // Carga histórico desde el Excel A4.1 (con soloValidar=true solo regresa la vista previa).
+  importarFuerzaTrabajoXlsx: async (pid: string, mes: string, file: { uri: string; name: string; mimeType?: string | null }, soloValidar: boolean) => {
+    const fileName = file.name || 'fuerza_de_trabajo.xlsx';
+    const mime = file.mimeType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    const url = `${BASE}/projects/${pid}/fuerza-trabajo/importar-xlsx?mes=${mes}&solo_validar=${soloValidar}`;
+    if (Platform.OS !== 'web') return nativeMultipartUpload<ImportFTResp>(url, file.uri, fileName, mime, 'ftimport');
+    const form = new FormData();
+    const blob = await (await fetch(file.uri)).blob();
+    form.append('file', new File([blob], fileName, { type: mime }));
+    const res = await fetch(url, { method: 'POST', headers: await authHeader(), body: form as any });
+    const text = await res.text();
+    const data = text ? safeJson(text) : null;
+    if (!res.ok) {
+      const msg = (data && (data as any).detail) || `HTTP ${res.status}`;
+      throw new ApiError(res.status, typeof msg === 'string' ? msg : JSON.stringify(msg));
+    }
+    return data as ImportFTResp;
+  },
   listMaterialesFT: (pid: string, mes: string) =>
     request<MaterialFT[]>('GET', `/projects/${pid}/fuerza-trabajo/materiales?mes=${mes}`),
   addMaterialFT: (pid: string, body: MaterialFTInput) =>

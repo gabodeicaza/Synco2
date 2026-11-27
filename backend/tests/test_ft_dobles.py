@@ -12,7 +12,8 @@ import openpyxl
 
 SRC = (Path(__file__).resolve().parents[1] / "server.py").read_text(encoding="utf-8")
 FUNCS = {"_ft_norm", "_ft_key", "_ft_limpia_nombre", "_ft_nombre_reportado", "_ft_matriz_mensual",
-         "_ft_posibles_dobles", "_ft_xlsx", "_parse_qty_desc"}
+         "_ft_posibles_dobles", "_ft_xlsx", "_parse_qty_desc", "_ft_parse_mes", "_ft_parse_hoja_xlsx",
+         "_ft_parse_materiales_xlsx", "ft_importar_xlsx"}
 VARS = {"_QTY_DESC_RE", "_FT_CAT_PERSONAL", "_FT_CAT_MAQUINARIA", "_FT_PLANTILLA_B64"}
 
 
@@ -39,17 +40,32 @@ class Coleccion(Cursor):
         return Cursor(self.docs)
 
 
+async def _sin_revisar(*a, **k):
+    return None
+
+
 def _cargar(reportes):
     class DB:
         projects = Coleccion([{"categorias_equipo": ["Roscadora ::  ::  :: ", "Esmeril"]}])
         reports = Coleccion(reportes)
         fuerza_trabajo_manual = Coleccion([])
 
+    return _cargar_con(DB())
+
+
+def _cargar_con(db, **extra):
+    """Ejecuta solo las funciones de Fuerza de Trabajo de server.py contra una base falsa."""
+    nada = lambda *a, **k: None
     ns = dict(re=re, io=io, calendar=calendar, date=date, datetime=datetime, timezone=timezone,
-              Optional=Optional, MX_TZ=timezone(timedelta(hours=-6)), db=DB())
+              Optional=Optional, MX_TZ=timezone(timedelta(hours=-6)), db=db, HTTPException=Exception,
+              File=nada, Depends=nada, require_role=nada, UploadFile=object, ROLE_COORD="c", ROLE_SUB="s",
+              ensure_project_access=_sin_revisar, _FT_CAT_MATERIAL=[], **extra)
     nodos = [n for n in ast.parse(SRC).body
              if getattr(n, "name", None) in FUNCS
              or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in VARS)]
+    for n in nodos:
+        if hasattr(n, "decorator_list"):
+            n.decorator_list = []
     exec(compile(ast.Module(body=nodos, type_ignores=[]), "server.py", "exec"), ns)
     return ns
 
