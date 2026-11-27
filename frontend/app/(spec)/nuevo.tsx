@@ -30,6 +30,10 @@ import { leerBorrador, suscribirBorradores } from '@/src/utils/borradores';
 import { useBorradorAutoguardado } from '@/src/hooks/useBorradorAutoguardado';
 import { emitirReporteEditado, puedeEditarReporte } from '@/src/utils/reportEdit';
 import { t, a11y } from '@/src/i18n';
+import { EnvioModulos } from '@/src/components/EnvioModulos';
+import {
+  destinosPermitidos, Envio, enviosParaPayload, errorDeEnvios, jerarquiaDeReporte, repartirEnvios,
+} from '@/src/utils/envioModulos';
 
 // Persistence Keys
 const CATALOG_PERSONAL_KEY = 'syncsite_catalog_personal';
@@ -83,13 +87,13 @@ export default function NewReportScreen() {
   // periodo): verde = informativo, amarillo = relevante, rojo = grave. Siempre hay al
   // menos una caja; sin elegir semáforo queda en verde.
   type Grav = 'verde' | 'amarillo' | 'rojo';
-  type ActividadForm = { id: string; texto: string; gravedad: Grav };
+  type ActividadForm = { id: string; texto: string; gravedad: Grav; envios?: Envio[] };
   const nuevaActividad = (texto = '', gravedad: Grav = 'verde'): ActividadForm =>
     ({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, texto, gravedad });
   const [actividadesItems, setActividadesItems] = useState<ActividadForm[]>(() => [nuevaActividad()]);
-  const actividadesDesde = (items?: { texto: string; gravedad?: string | null }[] | null, texto?: string | null): ActividadForm[] => {
+  const actividadesDesde = (items?: { texto: string; gravedad?: string | null; envios?: Envio[] }[] | null, texto?: string | null): ActividadForm[] => {
     const lista = (items || []).filter((i) => (i.texto || '').trim())
-      .map((i) => nuevaActividad(i.texto, i.gravedad === 'amarillo' || i.gravedad === 'rojo' ? i.gravedad : 'verde'));
+      .map((i) => ({ ...nuevaActividad(i.texto, i.gravedad === 'amarillo' || i.gravedad === 'rojo' ? i.gravedad : 'verde'), envios: i.envios }));
     if (lista.length) return lista;
     return [nuevaActividad(texto || '')];
   };
@@ -101,6 +105,11 @@ export default function NewReportScreen() {
     setActividadesItems((prev) => prev.map((a) => (a.id === id ? { ...a, ...patch } : a)));
   const removeActividad = (id: string) =>
     setActividadesItems((prev) => (prev.length <= 1 ? [nuevaActividad()] : prev.filter((a) => a.id !== id)));
+  // Módulos a los que este usuario puede mandar una actividad (los de su área).
+  // Al editar, si no se pudieron leer los envíos ya hechos no se ofrecen nuevos (evita duplicar).
+  const [enviosSinLeer, setEnviosSinLeer] = useState(false);
+  const destinosEnvio = enviosSinLeer ? [] : destinosPermitidos(project, user);
+  const jerarquiaEnvio = jerarquiaDeReporte(severidadUI);
   // El bloque de lecturas solo se despliega si el usuario marca que quiere
   // capturarlas (muchos reportes no llevan primera/ultima lectura).
   const [registrarLecturas, setRegistrarLecturas] = useState(false);
@@ -189,7 +198,7 @@ export default function NewReportScreen() {
       ubicacion: path.map((n) => n.name),
       datos: {
         nombre, severidad: Array.from(severidadUI), gravedad, registrarLecturas, unidad, primeraLectura, ultimaLectura,
-        actividades, actividadesItems: actividadesItems.map(({ texto, gravedad: g }) => ({ texto, gravedad: g })),
+        actividades, actividadesItems: actividadesItems.map(({ texto, gravedad: g, envios }) => ({ texto, gravedad: g, envios })),
         observaciones, incidencias, personal, equipo, camposExtra, images, captions,
         templateId: selectedTemplateId, dynamicData,
       },
@@ -293,7 +302,12 @@ export default function NewReportScreen() {
     setRegistrarLecturas(conLecturas);
     setPrimeraLectura(conLecturas && r.primera_lectura != null ? String(r.primera_lectura) : '');
     setUltimaLectura(conLecturas && r.ultima_lectura != null ? String(r.ultima_lectura) : '');
-    setActividadesItems(actividadesDesde(r.actividades_items, r.actividades));
+    const actividadesReporte = actividadesDesde(r.actividades_items, r.actividades);
+    setActividadesItems(actividadesReporte);
+    setEnviosSinLeer(false);
+    api.getReportEnvios(r.id)
+      .then((guardados) => setActividadesItems((prev) => repartirEnvios(prev, guardados)))
+      .catch(() => setEnviosSinLeer(true));
     setObservaciones(r.observaciones || '');
     setIncidencias(r.incidencias || '');
     setPersonal(aItems(r.personnel));
@@ -390,6 +404,7 @@ export default function NewReportScreen() {
   };
 
   const resetForm = () => {
+    setEnviosSinLeer(false);
     setNombre('');
     setSeveridadUI(new Set(['Informativo']));
     setRegistrarLecturas(false);
@@ -481,6 +496,9 @@ export default function NewReportScreen() {
       return Alert.alert(t('nuevoReporte.error'), t('nuevoReporte.seleccionaUnTipoDeReporte'));
     }
 
+    const errorEnvio = capturaActividades ? errorDeEnvios(actividadesItems) : null;
+    if (errorEnvio) return Alert.alert(t('nuevoReporte.error'), errorEnvio);
+
     if (images.length === 0) {
       setConfirmWarning('no-photos');
       return;
@@ -557,6 +575,7 @@ export default function NewReportScreen() {
         actividades,
         activities: actividades, // [P0] SEND BOTH FOR SERVER COMPAT
         actividades_items: !capturaActividades ? [] : actividadesValidas.map((a) => ({ texto: a.texto.trim(), gravedad: a.gravedad })),
+        envios: !capturaActividades ? [] : enviosParaPayload(actividadesItems, jerarquiaEnvio),
         observaciones: !capturaObservaciones ? '' : observaciones.trim(),
         incidencias: incidencias.trim(),
         avance: registrarLecturas ? (avanceCalculado || '0').toString() : '0',
@@ -578,6 +597,11 @@ export default function NewReportScreen() {
         : await api.createReport(payload);
       borrador.marcarEnviado();
       if (editando) emitirReporteEditado();
+      // Sin señal la respuesta no trae `estado`: el envío se aplica al sincronizar.
+      const noEnviados = ((res as any).envios || []).filter((e: any) => e.estado && e.estado !== 'creado');
+      if (noEnviados.length) {
+        Alert.alert('El reporte se guardó, pero no llegó a un módulo', noEnviados.map((e: any) => e.motivo).join('\n'));
+      }
       // `res.node_path_names` solo viene calculado del backend cuando el
       // envio fue real; en modo encolado (offline) lo derivamos del `path`
       // local para que `buildReportShareText` funcione igual en los dos casos.
@@ -852,7 +876,8 @@ export default function NewReportScreen() {
             <Text style={styles.inputLabelSmall}>{t('nuevoReporte.actividades')}</Text>
             <Text style={styles.sevHint}>{t('nuevoReporte.gravedadAyuda')}</Text>
             {actividadesItems.map((a, idx) => (
-              <View key={a.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
+              <React.Fragment key={a.id}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
                 <TextInput
                   value={a.texto}
                   onChangeText={(v) => updateActividad(a.id, { texto: v })}
@@ -878,6 +903,14 @@ export default function NewReportScreen() {
                   </TouchableOpacity>
                 )}
               </View>
+              <EnvioModulos
+                envios={a.envios || []}
+                destinos={destinosEnvio}
+                jerarquiaReporte={jerarquiaEnvio}
+                sinFotos={images.length === 0}
+                onChange={(envios) => updateActividad(a.id, { envios })}
+              />
+              </React.Fragment>
             ))}
             <TouchableOpacity accessibilityRole="button" onPress={() => setActividadesItems((prev) => [...prev, nuevaActividad()])} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, marginBottom: 8 }}>
               <Ionicons name="add-circle-outline" size={18} color={colors.primary} />

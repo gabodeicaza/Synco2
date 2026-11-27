@@ -1601,6 +1601,11 @@ class ReportIn(BaseModel):
     # Valores de los campos libres que el Área define (p. ej. banderilleros):
     # {id_del_campo: valor}. Solo se guardan los que el Área tiene configurados.
     campos_extra: Dict[str, Any] = Field(default_factory=dict)
+    # Actividades que además se registran en un módulo (Seguridad, Calidad,
+    # Ambiental): [{uid, destino, texto, jerarquia, datos}], ver `_envios_procesar`.
+    # Es una lista libre a propósito: un envío mal formado nunca debe rechazar el
+    # reporte (podría venir de la cola sin conexión).
+    envios: List[dict] = Field(default_factory=list)
 
 
 class ReportOut(BaseModel):
@@ -2350,6 +2355,7 @@ async def startup_event():
     # [OFFLINE 2026-08-07] sparse=True: reportes sin client_id (clientes viejos)
     # no deben colisionar entre si en el índice único.
     await _crear_indice(db.reports, "client_id", unique=True, sparse=True)
+    await _crear_indice(db.report_envios, [("report_id", 1), ("uid", 1)], unique=True)
     await _crear_indice(db.asistencia, [("project_id", 1), ("fecha", 1), ("user_id", 1), ("tipo", 1)])
     await _crear_indice(db.announcements, [("project_id", 1), ("pinned", -1), ("created_at", -1)])
     # TTL: Mongo purga automaticamente noticias vencidas (expires_at en el pasado).
@@ -18760,6 +18766,175 @@ def _con_fotos(q: dict) -> dict:
 
 
 
+# === ENVÍOS DEL REPORTE A LOS MÓDULOS =======================================
+# Capturar una sola vez: una actividad del reporte puede crear además el registro
+# del módulo (un accidente entra a Seguridad e Higiene y por lo tanto a la Cruz
+# de Seguridad). Reglas:
+#   - Solo envía el Área dueña del módulo (`modulos_areas`, lo asigna el
+#     Coordinador) o la coordinación.
+#   - Un envío que no se puede aplicar NO rechaza el reporte: queda "omitido"
+#     con su motivo.
+#   - Reintentar o editar el reporte no duplica ni borra registros.
+#   - Los datos del envío (p. ej. el nombre del accidentado) viven en
+#     `report_envios`, no en el reporte, que leen todas las áreas.
+ENVIO_DESTINOS = {  # destino: (módulo, colección)
+    "seguridad": ("seguridad_higiene", "seguridad_reportes"),
+    "control_calidad": ("control_calidad", "control_calidad"),
+    "prueba_calidad": ("pruebas_calidad", "pruebas_calidad"),
+    "ambiental": ("impacto_ambiental", "ambiental_auditoria"),
+}
+ENVIOS_MAX = 20
+ENVIO_MAX_FOTOS_CALIDAD = 6  # Control de calidad guarda una foto por registro
+
+
+def _envio_permitido(user: dict, project: dict, modulo: str) -> bool:
+    if user.get("role") in (ROLE_COORD, ROLE_SUB, ROLE_JEFE):
+        return True
+    area = (project.get("modulos_areas") or {}).get(modulo)
+    return bool(area) and user.get("area_id") == area
+
+
+def _envio_docs(destino: str, envio: dict, reporte: dict, fotos: list, captions: list, fecha: str) -> List[dict]:
+    """Campos del registro (o registros) que genera un envío. ValueError si faltan datos."""
+    datos = envio.get("datos") if isinstance(envio.get("datos"), dict) else {}
+    texto = str(envio.get("texto") or "").strip()[:5000]
+    if not texto:
+        raise ValueError("La actividad está vacía")
+    ruta = " / ".join(reporte.get("node_path_names") or [])
+    jerarquia = str(envio.get("jerarquia") or "").strip().lower()
+    base = {"fecha": fecha, "jerarquia": jerarquia if jerarquia in JERARQUIAS_MODULO else "diario"}
+
+    def dato(clave: str, maxlen: int = 200) -> Optional[str]:
+        return _seguridad_clean(datos.get(clave), maxlen)
+
+    if destino == "seguridad":
+        tipo = datos.get("tipo_registro")
+        if tipo not in SEGURIDAD_TIPOS or tipo == "sin_accidentes":
+            raise ValueError("Falta el tipo de accidente")
+        return [{**base, "node_id": reporte.get("node_id"), "tipo_registro": tipo,
+                 "severidad": _SEGURIDAD_TIPO_A_SEVERIDAD[tipo], "descripcion": texto,
+                 "trabajador": dato("trabajador", 120),
+                 "contratista": _seguridad_clean(reporte.get("contratista"), 120),
+                 "ubicacion": _seguridad_clean(ruta, 200), "images": fotos[:10]}]
+    if destino == "ambiental":
+        tipo = datos.get("tipo")
+        if tipo not in ("cumplimiento", "incumplimiento"):
+            raise ValueError("Falta indicar si es cumplimiento o incumplimiento")
+        return [{**base, "tipo": tipo, "descripcion": texto, "notas": ruta or None, "images": fotos[:10]}]
+    if destino == "prueba_calidad":
+        nombres = reporte.get("node_path_names") or []
+        return [{**base, "node_id": reporte.get("node_id"), "frente": nombres[-1] if nombres else "General",
+                 "grupo": None, "localizacion": dato("localizacion"), "elemento": dato("elemento"),
+                 "muestra_no": dato("muestra_no"), "tipo": dato("tipo"), "observaciones": texto}]
+    return [{**base, "node_id": reporte.get("node_id"), "grupo": None, "descripcion": texto,
+             "pie": (captions[i] if i < len(captions) else "").strip() or None, "foto_origen": foto}
+            for i, foto in enumerate(fotos[:ENVIO_MAX_FOTOS_CALIDAD] or [None])]
+
+
+async def _envio_guardar(destino: str, coleccion: str, rid: str, campos: dict, reporte: dict,
+                         user: dict, nuevo: bool) -> None:
+    """Crea (o actualiza, solo lo que viene del reporte) un registro de módulo."""
+    campos = dict(campos)
+    if destino == "control_calidad":
+        foto = campos.pop("foto_origen")
+        campos["foto"] = await asyncio.to_thread(_normalize_photo_b64, foto) if foto else None
+        campos["thumb"] = await asyncio.to_thread(_compress_image_b64, campos["foto"]) if foto else None
+    ahora = datetime.now(timezone.utc)
+    if destino in ("control_calidad", "prueba_calidad"):
+        autor = {"created_by": user["id"], "created_by_name": user["name"]}
+        campos["updated_at"] = ahora
+    else:
+        autor = {"captured_by": user["id"], "captured_by_name": user["name"]}
+    if not nuevo:
+        await db[coleccion].update_one({"id": rid}, {"$set": campos})
+        return
+    # `created_at` del reporte: así cae en el mismo periodo aunque se sincronice tarde.
+    await db[coleccion].update_one({"id": rid}, {"$setOnInsert": {
+        **campos, **autor, "id": rid, "project_id": reporte["project_id"], "report_id": reporte["id"],
+        "created_at": reporte.get("created_at") or ahora,
+    }}, upsert=True)
+
+
+async def _envios_procesar(reporte: dict, envios: List[dict], fotos: list, user: dict) -> List[dict]:
+    """Aplica los envíos de un reporte ya guardado y devuelve el estado de cada uno."""
+    envios = [e for e in (envios or []) if isinstance(e, dict) and e.get("uid")][:ENVIOS_MAX]
+    if not envios:
+        return []
+    import hashlib
+    project = await db.projects.find_one({"id": reporte["project_id"]},
+                                         {"modulos": 1, "modulos_areas": 1, "zona_horaria": 1}) or {}
+    creado = reporte.get("created_at") or datetime.now(timezone.utc)
+    if creado.tzinfo is None:
+        creado = creado.replace(tzinfo=timezone.utc)
+    fecha = creado.astimezone(zona_proyecto(project)).date().isoformat()
+    captions = [str(c or "") for c in reporte.get("photo_captions") or []]
+    salida = []
+    for envio in envios:
+        uid, destino = str(envio["uid"])[:60], str(envio.get("destino") or "")
+        clave = {"report_id": reporte["id"], "uid": uid}
+        previo = await db.report_envios.find_one(clave, {"_id": 0})
+        if previo:
+            destino = previo["destino"]  # un envío no cambia de módulo
+        creado_antes = bool(previo) and previo.get("estado") == "creado"
+        info = {
+            **clave, "project_id": reporte["project_id"], "destino": destino,
+            "texto": str(envio.get("texto") or "").strip(),
+            "datos": envio.get("datos") if isinstance(envio.get("datos"), dict) else {},
+            "jerarquia": str(envio.get("jerarquia") or "diario"),
+            "creado_por": (previo or {}).get("creado_por") or user["id"],
+        }
+        resultado = {"uid": uid, "destino": destino, "estado": "omitido", "motivo": None}
+        try:
+            if destino not in ENVIO_DESTINOS:
+                raise ValueError("Destino desconocido")
+            modulo, coleccion = ENVIO_DESTINOS[destino]
+            if not _envio_permitido(user, project, modulo):
+                raise ValueError("Tu área no tiene asignado este módulo")
+            try:
+                _ensure_modulo_activo(project, modulo)
+            except HTTPException as exc:
+                raise ValueError(exc.detail)
+            docs = _envio_docs(destino, envio, reporte, fotos, captions, fecha)
+            firma = hashlib.sha1(repr(docs).encode("utf-8")).hexdigest()
+            if not (creado_antes and previo.get("firma") == firma):
+                ids = list((previo or {}).get("record_ids") or [])
+                for i, campos in enumerate(docs):
+                    rid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"envio:{reporte['id']}:{uid}:{i}"))
+                    nuevo = rid not in ids
+                    # Si ya existía y no está, lo borraron en el módulo: no se revive.
+                    await _envio_guardar(destino, coleccion, rid, campos, reporte, user, nuevo)
+                    if nuevo:
+                        ids.append(rid)
+                await db.report_envios.update_one(clave, {"$set": {
+                    **info, "estado": "creado", "motivo": None, "firma": firma, "record_ids": ids,
+                }}, upsert=True)
+            resultado["estado"] = "creado"
+        except ValueError as exc:
+            resultado["motivo"] = str(exc)
+        except Exception:
+            log.exception("[envios] no se pudo aplicar el envío %s del reporte %s", uid, reporte["id"])
+            resultado.update(estado="error", motivo="No se pudo guardar en el módulo")
+        if resultado["estado"] != "creado" and not creado_antes:
+            await db.report_envios.update_one(clave, {"$set": {
+                **info, "estado": resultado["estado"], "motivo": resultado["motivo"],
+            }}, upsert=True)
+        salida.append(resultado)
+    return salida
+
+
+@api.get("/reports/{rid}/envios")
+async def list_report_envios(rid: str, user: dict = Depends(current_user)):
+    """Envíos a módulos de un reporte; solo los de módulos que el usuario atiende (o los propios)."""
+    r = await db.reports.find_one({"id": rid}, {"project_id": 1})
+    if not r:
+        raise HTTPException(404, "Reporte no existe")
+    project = await ensure_project_access(user, r["project_id"])
+    rows = await db.report_envios.find({"report_id": rid}, {"_id": 0, "firma": 0}).to_list(length=100)
+    return [e for e in rows if e.get("creado_por") == user["id"]
+            or (e.get("destino") in ENVIO_DESTINOS
+                and _envio_permitido(user, project, ENVIO_DESTINOS[e["destino"]][0]))]
+
+
 @api.post("/reports")
 async def create_report(body: ReportIn, user: dict = Depends(current_user)):
     if user["role"] not in (ROLE_ESPECIALISTA, ROLE_COORD, ROLE_SUB, ROLE_JEFE):
@@ -18773,6 +18948,10 @@ async def create_report(body: ReportIn, user: dict = Depends(current_user)):
         if existing:
             existing.pop("_id", None)
             await fotos_store.hidratar_uno(db, existing)
+            # Por si el primer intento guardó el reporte pero no llegó a los módulos.
+            if body.envios and existing.get("captured_by") == user["id"]:
+                existing["envios"] = await _envios_procesar(
+                    existing, body.envios, existing.get("images") or [], user)
             return existing
     doc, node, path_names = await _preparar_doc_reporte(body, user)
     if body.client_id:
@@ -18800,6 +18979,7 @@ async def create_report(body: ReportIn, user: dict = Depends(current_user)):
     doc.pop("_id", None)
     doc["images"] = fotos_reporte  # la respuesta conserva el contrato anterior
     await _agendar_avisos_reporte_nuevo(doc, body, user, node, path_names)
+    doc["envios"] = await _envios_procesar(doc, body.envios, fotos_reporte, user)
     return doc
 
 
@@ -18866,6 +19046,7 @@ async def update_report(rid: str, body: ReportIn, user: dict = Depends(current_u
     await db.reports.replace_one({"id": rid}, doc)
     doc.pop("_id", None)
     doc["images"] = fotos_reporte
+    doc["envios"] = await _envios_procesar(doc, body.envios, fotos_reporte, user)
     return doc
 
 

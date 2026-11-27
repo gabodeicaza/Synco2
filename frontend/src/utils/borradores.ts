@@ -8,6 +8,7 @@
 // data URL) en un archivo por borrador, igual que la cola sin conexión: las
 // fotos pueden sumar varios MB y no caben bien en una fila de AsyncStorage. En
 // web (sin documentDirectory) el cuerpo cae al storage general.
+import type { Envio } from '@/src/utils/envioModulos';
 import * as FileSystem from 'expo-file-system/legacy';
 import { storage } from '@/src/utils/storage';
 
@@ -31,7 +32,7 @@ export interface BorradorDatos {
   ultimaLectura: string;
   actividades: string;
   /** Actividades con su semáforo. Borradores anteriores solo traen `actividades` (texto único). */
-  actividadesItems?: { texto: string; gravedad: string }[];
+  actividadesItems?: { texto: string; gravedad: string; envios?: Envio[] }[];
   observaciones: string;
   incidencias: string;
   personal: BorradorItem[];
