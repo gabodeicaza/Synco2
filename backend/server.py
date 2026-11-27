@@ -2356,6 +2356,7 @@ async def startup_event():
     # no deben colisionar entre si en el índice único.
     await _crear_indice(db.reports, "client_id", unique=True, sparse=True)
     await _crear_indice(db.report_envios, [("report_id", 1), ("uid", 1)], unique=True)
+    await _crear_indice(db.report_colados, "report_id", unique=True)
     await _crear_indice(db.asistencia, [("project_id", 1), ("fecha", 1), ("user_id", 1), ("tipo", 1)])
     await _crear_indice(db.announcements, [("project_id", 1), ("pinned", -1), ("created_at", -1)])
     # TTL: Mongo purga automaticamente noticias vencidas (expires_at en el pasado).
@@ -18964,6 +18965,157 @@ async def _envios_procesar(reporte: dict, envios: List[dict], fotos: list, user:
     return salida
 
 
+# === REPORTE "CALIDAD - COLADOS" → TRAZABILIDAD DE CONCRETO =================
+# Cada reporte con esa plantilla es una OLLA. Las del mismo día, ubicación y
+# nombre del reporte forman un colado en Control de calidad. El volumen del
+# colado suma lo vaciado en el elemento (o, si no se capturó, el de la olla).
+# Se escribe solo la olla de este reporte: lo corregido a mano en el módulo no se
+# pisa. `report_colados` recuerda qué olla puso cada reporte.
+PLANTILLA_COLADOS = "calidad_colados"
+_COLADO_CAMPOS_OLLA = ("vol_olla_m3", "vol_vaciado_elemento_m3", "hora_salida_planta", "hora_llegada_obra",
+                       "hora_vaciado", "hora_finalizacion", "revenimiento_cm", "temperatura_c")
+_colado_lock = asyncio.Lock()  # dos ollas a la vez no deben crear dos colados
+
+
+def _colado_numero(v) -> Optional[float]:
+    try:
+        return float(str(v).replace(",", ".").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _colado_texto(v) -> str:
+    if isinstance(v, float):
+        return f"{v:g}"
+    return str(v if v is not None else "").strip()[:60]
+
+
+def _colado_olla(dyn: dict) -> Optional[dict]:
+    """Datos de una olla a partir de la plantilla. None si no se capturó nada del colado."""
+    if not any(_colado_texto(dyn.get(k)) for k in _COLADO_CAMPOS_OLLA):
+        return None
+    vaciado = _colado_numero(dyn.get("vol_vaciado_elemento_m3"))
+    volumen = vaciado if vaciado is not None else (_colado_numero(dyn.get("vol_olla_m3")) or 0.0)
+    notas = []
+    if _colado_numero(dyn.get("vol_teorico_m3")) is not None:
+        notas.append(f"vol. teórico {_colado_numero(dyn.get('vol_teorico_m3')):g} m³")
+    if _colado_texto(dyn.get("hora_ensaye")):
+        notas.append(f"ensaye {_colado_texto(dyn.get('hora_ensaye'))}")
+    if dyn.get("junta_fria") in (True, "true", "Sí", "si", 1):
+        notas.append("JUNTA FRÍA")
+    return {
+        "listas": {
+            "vol_arribo": _colado_texto(dyn.get("vol_olla_m3")),
+            "hora_salida": _colado_texto(dyn.get("hora_salida_planta")),
+            "hora_llegada": _colado_texto(dyn.get("hora_llegada_obra")),
+            "hora_inicio": _colado_texto(dyn.get("hora_vaciado")),
+            "hora_termino": _colado_texto(dyn.get("hora_finalizacion")),
+        },
+        "resultados": {"rev": _colado_texto(dyn.get("revenimiento_cm")), "temp": _colado_texto(dyn.get("temperatura_c"))},
+        "volumen": volumen,
+        "notas": ", ".join(notas),
+    }
+
+
+def _colado_poner(doc: dict, idx: int, olla: dict, previa: Optional[dict]) -> dict:
+    """Campos a guardar al poner `olla` en la posición `idx`. Al editar (`previa`) solo
+    cambia las celdas que siguen como este reporte las dejó."""
+    upd: dict = {}
+
+    def celda(lista: List[str], nuevo: str, antes: Optional[str]) -> List[str]:
+        lista = list(lista or [])
+        lista += [""] * (idx + 1 - len(lista))
+        if previa is None or lista[idx] == antes:
+            lista[idx] = nuevo
+        return lista
+
+    antes_l = (previa or {}).get("listas") or {}
+    antes_r = (previa or {}).get("resultados") or {}
+    for campo, valor in olla["listas"].items():
+        upd[campo] = celda(doc.get(campo), valor, antes_l.get(campo))
+    sup = dict(doc.get("supervision") or {})
+    for campo, valor in olla["resultados"].items():
+        sup[campo] = celda(sup.get(campo), valor, antes_r.get(campo))
+    upd["supervision"] = sup
+    total = (_colado_numero(doc.get("vol_total")) or 0.0) - ((previa or {}).get("volumen") or 0.0) + olla["volumen"]
+    upd["vol_total"] = f"{round(total, 3):g}" if total > 0 else ""
+    linea = lambda n: f"Olla {idx + 1}: {n}" if n else ""
+    antes, ahora = linea((previa or {}).get("notas")), linea(olla["notas"])
+    if antes != ahora:
+        lineas = [x for x in (doc.get("observaciones") or "").split("\n") if x and x != antes]
+        upd["observaciones"] = "\n".join(lineas + ([ahora] if ahora else []))[:4000]
+    return upd
+
+
+async def _colado_desde_reporte(reporte: dict, user: dict) -> Optional[dict]:
+    """Lleva un reporte de colado a la trazabilidad. None si el reporte no es de colado;
+    si no, su estado con el mismo formato que los envíos a módulos."""
+    if not reporte.get("template_id"):
+        return None
+    tpl = await db.report_templates.find_one({"id": reporte["template_id"]}, {"code": 1})
+    if not tpl or tpl.get("code") != PLANTILLA_COLADOS:
+        return None
+    out = {"uid": "colado", "destino": "colado", "estado": "omitido", "motivo": None}
+    try:
+        olla = _colado_olla(reporte.get("dynamic_data") or {})
+        project = await db.projects.find_one({"id": reporte["project_id"]}, {"modulos": 1, "zona_horaria": 1}) or {}
+        try:
+            _ensure_modulo_activo(project, "control_calidad")
+        except HTTPException:
+            return {**out, "motivo": "El colado no pasó a Control de calidad: el módulo no está activado"}
+        async with _colado_lock:
+            previa = await db.report_colados.find_one({"report_id": reporte["id"]})
+            if previa:
+                doc = await db.trazabilidad_concreto.find_one({"id": previa["traz_id"]})
+                if not doc or previa["olla"] == olla or olla is None:
+                    return {**out, "estado": "creado"}  # sin cambios, o borrado en el módulo
+                upd = _colado_poner(doc, previa["idx"], olla, previa["olla"])
+                upd["updated_at"] = datetime.now(timezone.utc)
+                await db.trazabilidad_concreto.update_one({"id": doc["id"]}, {"$set": upd})
+                await db.report_colados.update_one({"report_id": reporte["id"]}, {"$set": {"olla": olla}})
+                return {**out, "estado": "creado"}
+            if olla is None:
+                return {**out, "motivo": "El colado no pasó a Control de calidad: no se capturó volumen ni horarios"}
+            creado = reporte.get("created_at") or datetime.now(timezone.utc)
+            if creado.tzinfo is None:
+                creado = creado.replace(tzinfo=timezone.utc)
+            fecha = creado.astimezone(zona_proyecto(project)).date().isoformat()
+            nombres = reporte.get("node_path_names") or []
+            elemento = (reporte.get("title") or "").strip()[:200]
+            clave = {"project_id": reporte["project_id"], "fecha": fecha, "tipo": "concreto",
+                     "node_id": reporte.get("node_id"), "elemento": elemento, "de_reportes": True}
+            doc = await db.trazabilidad_concreto.find_one(clave)
+            if not doc:
+                now = datetime.now(timezone.utc)
+                doc = {
+                    **clave, "id": str(uuid.uuid4()), "enc": {}, "ubicacion": " / ".join(nombres)[:200],
+                    "tipo_elemento": "", "vol_total": "", "cumplimiento": "", "observaciones": "",
+                    **{k: [] for k in _TRAZ_LISTAS},
+                    **{g: {k: [] for k in cols} for g, cols in _TRAZ_RESULTADOS.items()},
+                    "created_by": user["id"], "created_by_name": user["name"],
+                    "created_at": reporte.get("created_at") or now, "updated_at": now,
+                }
+                await db.trazabilidad_concreto.insert_one(doc)
+            idx = max([len(doc.get(k) or []) for k in _TRAZ_LISTAS]
+                      + [len(v or []) for g in _TRAZ_RESULTADOS for v in (doc.get(g) or {}).values()])
+            upd = _colado_poner(doc, idx, olla, None)
+            upd["updated_at"] = datetime.now(timezone.utc)
+            await db.trazabilidad_concreto.update_one({"id": doc["id"]}, {"$set": upd})
+            await db.report_colados.insert_one({"report_id": reporte["id"], "traz_id": doc["id"],
+                                                "idx": idx, "olla": olla})
+        return {**out, "estado": "creado"}
+    except Exception:
+        log.exception("[colado] no se pudo pasar el reporte %s a la trazabilidad", reporte.get("id"))
+        return {**out, "estado": "error", "motivo": "No se pudo pasar el colado a Control de calidad"}
+
+
+async def _reporte_a_modulos(reporte: dict, envios: List[dict], fotos: list, user: dict) -> List[dict]:
+    """Todo lo que un reporte guardado alimenta en los módulos."""
+    salida = await _envios_procesar(reporte, envios, fotos, user)
+    colado = await _colado_desde_reporte(reporte, user)
+    return salida + ([colado] if colado else [])
+
+
 @api.get("/reports/{rid}/envios")
 async def list_report_envios(rid: str, user: dict = Depends(current_user)):
     """Envíos a módulos de un reporte; solo los de módulos que el usuario atiende (o los propios)."""
@@ -18991,8 +19143,8 @@ async def create_report(body: ReportIn, user: dict = Depends(current_user)):
             existing.pop("_id", None)
             await fotos_store.hidratar_uno(db, existing)
             # Por si el primer intento guardó el reporte pero no llegó a los módulos.
-            if body.envios and existing.get("captured_by") == user["id"]:
-                existing["envios"] = await _envios_procesar(
+            if existing.get("captured_by") == user["id"]:
+                existing["envios"] = await _reporte_a_modulos(
                     existing, body.envios, existing.get("images") or [], user)
             return existing
     doc, node, path_names = await _preparar_doc_reporte(body, user)
@@ -19021,7 +19173,7 @@ async def create_report(body: ReportIn, user: dict = Depends(current_user)):
     doc.pop("_id", None)
     doc["images"] = fotos_reporte  # la respuesta conserva el contrato anterior
     await _agendar_avisos_reporte_nuevo(doc, body, user, node, path_names)
-    doc["envios"] = await _envios_procesar(doc, body.envios, fotos_reporte, user)
+    doc["envios"] = await _reporte_a_modulos(doc, body.envios, fotos_reporte, user)
     return doc
 
 
@@ -19088,7 +19240,7 @@ async def update_report(rid: str, body: ReportIn, user: dict = Depends(current_u
     await db.reports.replace_one({"id": rid}, doc)
     doc.pop("_id", None)
     doc["images"] = fotos_reporte
-    doc["envios"] = await _envios_procesar(doc, body.envios, fotos_reporte, user)
+    doc["envios"] = await _reporte_a_modulos(doc, body.envios, fotos_reporte, user)
     return doc
 
 
