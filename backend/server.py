@@ -8657,7 +8657,7 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
         async for r in db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lte": fin}}, {"equipment": 1}):
             for s in (r.get("equipment") or []):
                 qty, desc = _parse_qty_desc(s)
-                desc = _ft_limpia_nombre(desc)
+                desc = _ft_nombre_reportado(desc, {_ft_key(n): n for n in matriz.get("maquinaria", {})})
                 if desc and qty > 0 and _ft_key(desc) not in conocidos:
                     crudo[desc] = crudo.get(desc, 0) + qty
         if crudo:
@@ -19679,6 +19679,14 @@ def _ft_limpia_nombre(desc: str) -> str:
     return _ft_norm(re.sub(r"\s*\([^)]*\)\s*$", "", desc))  # quita sufijo "(S2)"
 
 
+def _ft_nombre_reportado(desc: str, catalogo: dict) -> str:
+    """Nombre con el que se cruza lo reportado. El menú de equipo guarda "Nombre :: Marca ::
+    Modelo :: Serie": solo cuenta el nombre. El sufijo "(...)" se quita únicamente si el nombre
+    completo no está en el catálogo (hay equipos cuyo nombre oficial termina en paréntesis)."""
+    base = _ft_norm((desc or "").split("::")[0])
+    return base if _ft_key(base) in catalogo else _ft_limpia_nombre(base)
+
+
 async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
     """{"personal": {puesto: {dia: cantidad}}, "maquinaria": {...}} del mes (días CDMX).
     Incluye TODO el catálogo base + todo lo que el proyecto haya reportado alguna vez
@@ -19707,7 +19715,7 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
             if cat == "maquinaria" and solo_lista:
                 continue
             for s in (r.get(field) or []):
-                desc = _ft_limpia_nombre(_parse_qty_desc(s)[1])
+                desc = _ft_nombre_reportado(_parse_qty_desc(s)[1], nombres[cat])
                 if desc:
                     nombres[cat].setdefault(_ft_key(desc), desc)
     manuales = await db.fuerza_trabajo_manual.find({"project_id": pid}, {"_id": 0}).to_list(length=20000)
@@ -19725,7 +19733,7 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
         for field, cat in campos:
             for s in (r.get(field) or []):
                 qty, desc = _parse_qty_desc(s)
-                desc = _ft_limpia_nombre(desc)
+                desc = _ft_nombre_reportado(desc, nombres[cat])
                 if not desc:
                     continue
                 fila = out[cat].get(nombres[cat].get(_ft_key(desc), desc))

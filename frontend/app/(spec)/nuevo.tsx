@@ -13,6 +13,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import { api, Area, Project, LocationNode, LocationNodeTree, Report, ReportTemplate } from '@/src/api';
+import { categoriasEquipo } from '@/src/utils/capturaRapidaFuerzaTrabajo';
 import { colors, radius, shadow, spacing, areaTone } from '@/src/theme';
 import { storage } from '@/src/utils/storage';
 import { useAuth } from '@/src/auth-context';
@@ -463,20 +464,10 @@ export default function NewReportScreen() {
     return out;
   }, [project, catalogPersonal]);
 
-  const effectiveCatalogEquipo = useMemo(() => {
-    const seen = new Set<string>();
-    const out: any[] = [];
-    const source = [...(project?.categorias_equipo || []), ...catalogEquipo];
-    for (const it of source) {
-      const item = typeof it === 'string' ? { nombre: it } : it;
-      if (!item || !item.nombre) continue;
-      const ukey = `${item.nombre}`.toLowerCase();
-      if (seen.has(ukey)) continue;
-      seen.add(ukey);
-      out.push(item);
-    }
-    return out;
-  }, [project, catalogEquipo]);
+  const effectiveCatalogEquipo = useMemo(
+    () => categoriasEquipo(project?.categorias_equipo, catalogEquipo),
+    [project, catalogEquipo],
+  );
 
   // Antes de guardar, revisa si faltan fotos o descripciones de fotos y pide
   // confirmacion explicita en vez de enviar el reporte directo.

@@ -14,9 +14,8 @@ export const CATALOGO_EQUIPO_KEY = 'syncsite_catalog_equipo';
 const PACK_SEP = ' :: ';
 
 function nombreDeEquipo(item: unknown): string {
-  if (typeof item === 'string') return item.split(PACK_SEP)[0].trim();
-  const nombre = (item as any)?.nombre;
-  return typeof nombre === 'string' ? nombre.trim() : '';
+  const texto = typeof item === 'string' ? item : (item as any)?.nombre;
+  return typeof texto === 'string' ? texto.split(PACK_SEP.trim())[0].trim() : '';
 }
 
 function sinRepetidos(nombres: string[]): string[] {
@@ -37,9 +36,14 @@ export function categoriasPersonal(proyecto: string[] | null | undefined, locale
   return sinRepetidos(todas);
 }
 
-/** Categorías de equipo. El catálogo del proyecto empaqueta "Nombre :: Marca :: Modelo :: Serie": aquí solo importa el nombre. */
+/**
+ * Categorías de equipo. El catálogo del proyecto empaqueta "Nombre :: Marca :: Modelo :: Serie": aquí solo importa el nombre.
+ * Si el proyecto tiene lista, es la única: lo guardado antes en el teléfono (nombres de listas viejas)
+ * no se ofrece, porque el Excel de maquinaria solo cuenta los nombres de la lista vigente.
+ */
 export function categoriasEquipo(proyecto: unknown[] | null | undefined, locales: unknown[] | null | undefined): string[] {
-  return sinRepetidos([...(proyecto || []), ...(locales || [])].map(nombreDeEquipo));
+  const delProyecto = sinRepetidos((proyecto || []).map(nombreDeEquipo));
+  return delProyecto.length > 0 ? delProyecto : sinRepetidos((locales || []).map(nombreDeEquipo));
 }
 
 export interface HojaConRuta {

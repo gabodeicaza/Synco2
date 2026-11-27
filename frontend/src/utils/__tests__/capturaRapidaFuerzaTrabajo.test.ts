@@ -10,10 +10,14 @@ describe('catálogos de fuerza de trabajo', () => {
     expect(categoriasPersonal(['Albañiles', 'Peones'], ['albañiles', 'Soldadores', ' '])).toEqual(['Albañiles', 'Peones', 'Soldadores']);
   });
 
-  it('equipo: toma solo el nombre del formato empaquetado y acepta objetos locales', () => {
+  it('equipo: con lista del proyecto solo ofrece esa lista, con el nombre sin empaquetar', () => {
     const proyecto = ['Retroexcavadora :: CAT :: 320 :: A1', 'Grúa :: :: :: '];
     const locales = [{ nombre: 'retroexcavadora' }, 'Compresor'];
-    expect(categoriasEquipo(proyecto, locales)).toEqual(['Retroexcavadora', 'Grúa', 'Compresor']);
+    expect(categoriasEquipo(proyecto, locales)).toEqual(['Retroexcavadora', 'Grúa']);
+  });
+
+  it('equipo: sin lista del proyecto usa lo guardado en el teléfono', () => {
+    expect(categoriasEquipo([], [{ nombre: 'Grúa ::  ::  :: ' }, 'Compresor'])).toEqual(['Grúa', 'Compresor']);
   });
 
   it('sin catálogos devuelve listas vacías', () => {
