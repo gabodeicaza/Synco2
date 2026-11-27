@@ -1,6 +1,6 @@
-// Reporte diario a directivos: PDF interno con el avance del proyecto (curva S de Dirac),
-// lo registrado ese día en control de calidad, actividades generales, alertas y clima.
-// Aquí el Coordinador define a qué hora (CDMX) y a qué correos se envía cada día, descarga
+// Reporte diario a directivos: PDF interno con una primera página de indicadores y
+// tendencias y después el detalle del día. El avance sale solo de Dirac.
+// Aquí el Coordinador define a qué hora (CDMX), a qué correos y WhatsApp se envía, descarga
 // el PDF de cualquier fecha o lo manda en el momento para probar.
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
@@ -17,6 +17,16 @@ import { fechaTecleadaOk, FECHA_AYUDA } from '@/src/utils/fecha';
 import { showToast } from '@/src/utils/toast';
 
 const CORREO_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const GRUPO_WA_RE = /^[\d-]{10,31}@g\.us$/;
+
+/** Número con lada de país (solo dígitos) o ID de grupo; null si no sirve. */
+function destinoWhatsapp(valor: string): string | null {
+  const v = valor.trim();
+  if (v.includes('@')) return GRUPO_WA_RE.test(v) ? v : null;
+  if (/[^\d\s+()-]/.test(v)) return null;
+  const d = v.replace(/\D/g, '');
+  return d.length >= 11 && d.length <= 15 ? d : null;
+}
 
 function hoyISO(): string {
   const d = new Date();
@@ -31,13 +41,15 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
   const [dias, setDias] = useState<'lun_vie' | 'todos'>('lun_vie');
   const [correos, setCorreos] = useState<string[]>([]);
   const [nuevo, setNuevo] = useState('');
+  const [whatsapp, setWhatsapp] = useState<string[]>([]);
+  const [nuevoWa, setNuevoWa] = useState('');
   const [fecha, setFecha] = useState(hoyISO());
   const [cargando, setCargando] = useState(true);
   const [ocupado, setOcupado] = useState<'guardar' | 'pdf' | 'enviar' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const aplicar = (c: ReporteDirectivosConfig) => {
-    setCfg(c); setActivo(c.activo); setHora(c.hora); setDias(c.dias); setCorreos(c.correos);
+    setCfg(c); setActivo(c.activo); setHora(c.hora); setDias(c.dias); setCorreos(c.correos); setWhatsapp(c.whatsapp || []);
   };
 
   const cargar = useCallback(async () => {
@@ -61,15 +73,23 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
     setNuevo('');
   }
 
+  function agregarWhatsapp() {
+    if (!nuevoWa.trim()) return;
+    const d = destinoWhatsapp(nuevoWa);
+    if (!d) { Alert.alert('WhatsApp inválido', 'Escribe el número con lada de país (ej. 5215512345678) o el ID del grupo (1203634…@g.us).'); return; }
+    if (!whatsapp.includes(d)) setWhatsapp([...whatsapp, d]);
+    setNuevoWa('');
+  }
+
   const horaOk = /^([01]\d|2[0-3]):[0-5]\d$/.test(hora);
-  const cambios = !!cfg && (activo !== cfg.activo || hora !== cfg.hora || dias !== cfg.dias || correos.join() !== cfg.correos.join());
+  const cambios = !!cfg && (activo !== cfg.activo || hora !== cfg.hora || dias !== cfg.dias || correos.join() !== cfg.correos.join() || whatsapp.join() !== (cfg.whatsapp || []).join());
 
   async function guardar(): Promise<boolean> {
     if (!horaOk) { Alert.alert('Hora inválida', 'Usa el formato HH:MM de 24 horas, por ejemplo 19:00.'); return false; }
-    if (activo && correos.length === 0) { Alert.alert('Faltan correos', 'Agrega al menos un correo antes de activar el envío automático.'); return false; }
+    if (activo && correos.length + whatsapp.length === 0) { Alert.alert('Faltan destinatarios', 'Agrega al menos un correo o un WhatsApp antes de activar el envío automático.'); return false; }
     try {
       setOcupado('guardar'); setError(null);
-      aplicar(await api.reporteDirPutConfig(projectId, { activo, hora, dias, correos }));
+      aplicar(await api.reporteDirPutConfig(projectId, { activo, hora, dias, correos, whatsapp }));
       showToast('Configuración guardada');
       return true;
     } catch (e: any) {
@@ -99,7 +119,8 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
     try {
       setOcupado('enviar'); setError(null);
       const r = await api.reporteDirEnviar(projectId, fecha.trim());
-      showToast(`Enviado a ${r.enviados} correo(s)`);
+      showToast(`Enviado a ${r.enviados} correo(s) y ${r.whatsapp_enviados} WhatsApp`);
+      if (r.errores.length) setError(`No todo salió. ${r.errores.join('; ')}`);
     } catch (e: any) {
       setError(e?.message || 'No se pudo enviar.');
     } finally {
@@ -108,6 +129,7 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
   }
 
   const ultimo = cfg?.ultimo_envio_estado;
+  const puedeEnviar = !!cfg && ((correos.length > 0 && cfg.smtp_configurado) || (whatsapp.length > 0 && cfg.whatsapp_configurado));
 
   return (
     <View style={st.flex}>
@@ -115,12 +137,15 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
       <ScrollView contentContainerStyle={[st.scroll, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
         <View style={st.col}>
           <Text style={st.intro}>
-            PDF interno con el avance y la curva S, lo registrado hoy en control de calidad, actividades, personal y equipo en obra, alertas y clima.
+            PDF interno: la primera página resume el día con indicadores y gráficas de personal y equipo; después va el detalle. El avance sale solo de Dirac.
           </Text>
           {cargando ? <ActivityIndicator color={colors.primary} style={{ marginVertical: spacing.md }} /> : null}
           {error ? <InlineError message={error} /> : null}
           {cfg && !cfg.smtp_configurado ? (
-            <InlineWarning message="El servidor aún no tiene configurado el correo (SMTP). Puedes descargar el PDF, pero el envío no saldrá hasta configurarlo." />
+            <InlineWarning message="El servidor aún no tiene configurado el correo (SMTP). Puedes descargar el PDF, pero no saldrá por correo hasta configurarlo." />
+          ) : null}
+          {cfg && !cfg.whatsapp_configurado ? (
+            <InlineWarning message="El servidor aún no tiene configurado WhatsApp (Whapi)." />
           ) : null}
 
           {cfg ? (
@@ -171,6 +196,28 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
                 ))}
               </View>
 
+              <View style={st.card}>
+                <Text style={st.titulo}>WhatsApp ({whatsapp.length})</Text>
+                <Text style={st.sub}>Número con lada de país o ID de grupo. Reciben el PDF con las cifras clave.</Text>
+                <View style={[st.fila, { marginTop: spacing.sm }]}>
+                  <TextInput value={nuevoWa} onChangeText={setNuevoWa} placeholder="5215512345678" placeholderTextColor={colors.textMuted}
+                    style={[st.input, { flex: 1 }]} autoCapitalize="none" autoCorrect={false} onSubmitEditing={agregarWhatsapp} />
+                  <Pressable accessibilityRole="button" accessibilityLabel="Agregar WhatsApp" onPress={agregarWhatsapp} style={st.add}>
+                    <Ionicons name="add" size={22} color="#fff" />
+                  </Pressable>
+                </View>
+                {whatsapp.length === 0 ? <Text style={[st.sub, { marginTop: spacing.sm }]}>Aún no hay destinos de WhatsApp.</Text> : null}
+                {whatsapp.map((w) => (
+                  <View key={w} style={st.correo}>
+                    <Ionicons name="logo-whatsapp" size={16} color={colors.textMuted} />
+                    <Text style={st.correoTxt} numberOfLines={1}>{w}</Text>
+                    <Pressable accessibilityRole="button" accessibilityLabel={`Quitar ${w}`} hitSlop={8} onPress={() => setWhatsapp(whatsapp.filter((x) => x !== w))}>
+                      <Ionicons name="close-circle" size={20} color={colors.error} />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+
               <Button label={cambios ? 'Guardar cambios' : 'Guardado'} loading={ocupado === 'guardar'} disabled={!cambios} onPress={guardar} />
 
               {ultimo ? (
@@ -188,10 +235,10 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
                 <View style={[st.fila, { marginTop: spacing.sm }]}>
                   <Button label="Descargar PDF" variant="secondary" loading={ocupado === 'pdf'} onPress={descargar} style={{ flex: 1 }} />
                   <Button label="Enviar ahora" loading={ocupado === 'enviar'} onPress={enviarAhora} style={{ flex: 1 }}
-                    disabled={correos.length === 0 || !cfg.smtp_configurado} />
+                    disabled={!puedeEnviar} />
                 </View>
                 <Text style={[st.sub, { marginTop: spacing.xs }]}>
-                  "Enviar ahora" manda el PDF de esa fecha a los correos de arriba, sin afectar el envío automático de hoy.
+                  "Enviar ahora" manda el PDF de esa fecha a los correos y WhatsApp de arriba, sin afectar el envío automático de hoy.
                 </Text>
               </View>
             </>

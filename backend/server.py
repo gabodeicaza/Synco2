@@ -8481,14 +8481,18 @@ async def importar_traz_concreto(pid: str, file: UploadFile = File(...), user: d
 
 
 # === REPORTE DIARIO A DIRECTIVOS ===========================================
-# PDF interno de una hoja o dos para los altos mandos: cómo va el proyecto (avance
-# y curva S de Dirac, semáforo), lo que se registró HOY en control de calidad
+# PDF interno para los altos mandos. La página 1 es un "one page" de indicadores y
+# tendencias; después va el detalle: avance y curva S (SOLO con datos cargados en
+# Dirac, nunca del plan propio), semáforo, lo que se registró HOY en control de calidad
 # (fotos, colados de la trazabilidad, pruebas), las actividades generales, alertas
 # y pendientes, el clima y fotos del día. Se genera a demanda o se envía solo por
-# correo a la hora configurada por proyecto (loop `_reporte_directivos_loop`).
+# correo y/o WhatsApp a la hora configurada por proyecto (loop `_reporte_directivos_loop`).
 REPORTE_DIR_HORA_DEFAULT = "19:00"
 REPORTE_DIR_DIAS = ("lun_vie", "todos")
 REPORTE_DIR_MAX_CORREOS = 30
+REPORTE_DIR_MAX_WHATSAPP = 20
+REPORTE_DIR_DIAS_TENDENCIA = 14
+REPORTE_DIR_DIAS_PROMEDIO = 5  # "hoy" se compara contra los últimos N días CON dato
 REPORTE_DIR_MAX_INTENTOS = 3
 REPORTE_DIR_REINTENTO_MIN = 10
 _REPORTE_DIR_HORA_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -8507,6 +8511,20 @@ class ReporteDirectivosConfigIn(BaseModel):
     hora: Optional[str] = None  # HH:MM, hora de CDMX
     dias: Optional[str] = None  # "lun_vie" | "todos"
     correos: Optional[List[str]] = None
+    whatsapp: Optional[List[str]] = None  # números con lada de país o IDs de grupo (...@g.us)
+
+
+def _reporte_dir_destino_whatsapp(valor: str) -> str:
+    """Normaliza un destino de WhatsApp: ID de grupo o número con lada de país. ValueError si no sirve."""
+    v = (valor or "").strip()
+    if "@" in v:
+        if not re.match(r"^[\d-]{10,31}@g\.us$", v):
+            raise ValueError(f"ID de grupo no válido: {v} (formato 1203634…@g.us)")
+        return v
+    d = re.sub(r"\D", "", v)
+    if not 11 <= len(d) <= 15 or re.search(r"[^\d\s+()-]", v):
+        raise ValueError(f"Número no válido: {v}. Incluye la lada de país (ej. 5215512345678)")
+    return d
 
 
 def _reporte_dir_config_public(doc: Optional[dict]) -> dict:
@@ -8516,6 +8534,8 @@ def _reporte_dir_config_public(doc: Optional[dict]) -> dict:
         "hora": doc.get("hora") or REPORTE_DIR_HORA_DEFAULT,
         "dias": doc.get("dias") or "lun_vie",
         "correos": doc.get("correos") or [],
+        "whatsapp": doc.get("whatsapp") or [],
+        "whatsapp_configurado": bool(WHAPI_TOKEN),
         "ultimo_envio_fecha": doc.get("ultimo_envio_fecha"),
         "ultimo_envio_en": doc.get("ultimo_envio_en"),
         "ultimo_envio_estado": doc.get("ultimo_envio_estado"),
@@ -8567,50 +8587,157 @@ def _dirac_curva_series(data: dict, corte: date) -> Optional[dict]:
     corte_i = max([i for i, p in enumerate(prog) if p["fecha"] <= corte.isoformat()], default=None)
     series = [("Programado", "#1F3864", prog_pct)]
     if real:
-        series.append(("Real", "#C55A11", real))
+        series.append(("Real (estimaciones)", "#C55A11", real))
     return {"etiquetas": [_rd_etiqueta_mes(p["fecha"]) for p in prog], "series": series, "corte": corte_i}
 
 
 async def _reporte_dir_avance(pid: str, project: dict, fecha: date) -> dict:
-    """Avance y curva S: de Dirac si el proyecto está conectado; si no, del plan/ganado propios."""
-    out: dict = {"fuente": None, "resumen": None, "frentes": [], "curva": None, "semaforo": None, "alertas": [], "spi": None}
+    """Avance y curva S SOLO con lo cargado en Dirac. Sin datos de Dirac no se muestra
+    ningún avance (no se sustituye con el plan/ganado capturado en SynCo)."""
+    out: dict = {"fuente": None, "resumen": None, "frentes": [], "curva": None, "semaforo": None,
+                 "alertas": [], "spi": None, "real_pct": None, "prog_pct": None}
     data = await _dirac_supervision(pid, project)
-    if data:
-        out["fuente"] = "Dirac"
-        bloques, graficas = _dirac_bloques_avance(data, fecha)
-        if bloques:
-            out["resumen"] = bloques[0].get("text")
-            if len(bloques) > 1:
-                out["frentes"] = bloques[1].get("rows") or []
-        cv = _dirac_curva_series(data, fecha)
-        if cv:
-            out["curva"] = cv
-        analisis = _dirac_alertas(data, fecha)
-        out["semaforo"], out["alertas"], out["spi"] = analisis.get("semaforo"), analisis.get("alertas") or [], analisis.get("spi")
+    if not data:
         return out
-    planeado, ganado, _real = await _curva_s_por_mes(pid, "obra")
-    total = sum(planeado.values(), Decimal("0"))
-    if total > 0:
-        out["fuente"] = "SynCo"
-        meses = sorted(set(planeado) | set(ganado))
-        pa = ga = Decimal("0")
-        plan_pct, gan_pct = [], []
-        plan_corte = Decimal("0")
-        for m in meses:
-            pa += planeado.get(m, Decimal("0"))
-            ga += ganado.get(m, Decimal("0"))
-            plan_pct.append(pa / total * 100)
-            gan_pct.append(ga / total * 100)
-            if m <= fecha.isoformat()[:7]:
-                plan_corte = pa
-        gan_total = sum(ganado.values(), Decimal("0"))
-        out["resumen"] = f"AVANCE  ·  PROGRAMADO {_pct_fmt(plan_corte / total * 100)}  ·  REAL {_pct_fmt(gan_total / total * 100)}"
-        corte_i = max([i for i, m in enumerate(meses) if m <= fecha.isoformat()[:7]], default=None)
-        out["curva"] = {
-            "etiquetas": [_rd_etiqueta_mes(m + "-01") for m in meses], "corte": corte_i,
-            "series": [("Programado", "#1F3864", [float(v) for v in plan_pct]), ("Real", "#C55A11", [float(v) for v in gan_pct])],
-        }
+    out["fuente"] = "Dirac"
+    bloques, _graficas = _dirac_bloques_avance(data, fecha)
+    if bloques:
+        out["resumen"] = bloques[0].get("text")
+        if len(bloques) > 1:
+            out["frentes"] = bloques[1].get("rows") or []
+        totales = data.get("totales") or {}
+        total = _dd(totales.get("importe"))
+        programado = sum((_dd(p.get("importe")) for p in data.get("avance_programado_del_contrato") or []
+                          if (p.get("fecha") or "") <= fecha.isoformat()), start=Decimal("0"))
+        out["real_pct"] = float(_dd(totales.get("importe_ejecutado")) / total * 100)
+        out["prog_pct"] = float(programado / total * 100)
+    out["curva"] = _dirac_curva_series(data, fecha)
+    analisis = _dirac_alertas(data, fecha)
+    out["semaforo"], out["alertas"], out["spi"] = analisis.get("semaforo"), analisis.get("alertas") or [], analisis.get("spi")
     return out
+
+
+async def _reporte_dir_fuerza_serie(pid: str, project: dict, fecha: date) -> dict:
+    """Personal y equipo por día en los últimos REPORTE_DIR_DIAS_TENDENCIA días, con la MISMA
+    regla todos los días (si no, "hoy" se vería inflado contra la historia). Un día sin
+    ninguna captura queda en None ("sin dato"), no en cero."""
+    dias = [fecha - timedelta(days=i) for i in range(REPORTE_DIR_DIAS_TENDENCIA - 1, -1, -1)]
+    matrices: dict = {}
+    origen_hoy: dict = {}
+    for d in dias:
+        if (d.year, d.month) not in matrices:
+            origen: dict = {}
+            matrices[(d.year, d.month)] = await _ft_matriz_mensual(pid, d.year, d.month, origen=origen)
+            if (d.year, d.month) == (fecha.year, fecha.month):
+                origen_hoy = origen
+    ini = datetime.combine(dias[0], datetime.min.time(), tzinfo=MX_TZ)
+    fin = datetime.combine(fecha, datetime.min.time(), tzinfo=MX_TZ) + timedelta(days=1)
+    por_dia: dict = {}
+    async for r in db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}},
+                                   {"created_at": 1, "equipment": 1, "node_id": 1}):
+        c = r.get("created_at")
+        if isinstance(c, datetime):
+            local = (c if c.tzinfo else c.replace(tzinfo=timezone.utc)).astimezone(MX_TZ).date()
+            por_dia.setdefault(local, []).append(r)
+    alias = _ft_mapa_alias((project or {}).get("equipo_alias"))
+
+    def filas_del_dia(d: date, cat: str) -> list:
+        matriz = matrices[(d.year, d.month)]
+        filas = [(n, v.get(d.day) or 0) for n, v in matriz.get(cat, {}).items()]
+        filas = [f for f in filas if f[1] > 0]
+        if cat == "maquinaria":
+            # La matriz mensual solo deja el equipo que coincide con la lista de la pantalla Equipo;
+            # lo reportado con otro nombre se perdía y el PDF decía "sin equipo". Se suma lo que falte.
+            conocidos = {_ft_key(n) for n, _q in filas}
+            nombres = {**{_ft_key(n): n for n in matriz.get("maquinaria", {})}, **alias}
+            crudo: dict = {}
+            for r in por_dia.get(d, []):
+                for s in (r.get("equipment") or []):
+                    qty, desc = _parse_qty_desc(s)
+                    desc = _ft_oficial(_ft_nombre_reportado(desc, nombres), alias)
+                    if desc and qty > 0 and _ft_key(desc) not in conocidos:
+                        crudo[desc] = crudo.get(desc, 0) + qty
+            filas += list(crudo.items())
+        return sorted(filas, key=lambda f: (-f[1], f[0].lower()))
+
+    personal = {d: filas_del_dia(d, "personal") for d in dias}
+    equipo = {d: filas_del_dia(d, "maquinaria") for d in dias}
+    # Los domingos sin captura no aportan nada a la tendencia.
+    visibles = [d for d in dias if d == fecha or d.weekday() != 6 or personal[d] or equipo[d]]
+    return {
+        "dias": visibles,
+        "personal": [sum(q for _, q in personal[d]) if personal[d] else None for d in visibles],
+        "equipo": [sum(q for _, q in equipo[d]) if equipo[d] else None for d in visibles],
+        "personal_hoy": personal[fecha], "equipo_hoy": equipo[fecha],
+        "nodos_hoy": [r.get("node_id") for r in por_dia.get(fecha, [])], "reportes_hoy": len(por_dia.get(fecha, [])),
+        "posibles_dobles": sorted({e for e, dia in _ft_posibles_dobles(origen_hoy, {}) if dia == fecha.day}),
+    }
+
+
+def _reporte_dir_cobertura(nodos: dict, nodos_con_reporte: list) -> Optional[dict]:
+    """Cuántos frentes (estaciones/intertramos, nivel 1 del árbol) reportaron hoy, y cuáles no."""
+    frentes = [n for n in nodos.values() if n.get("depth") == 1]
+    if not frentes:
+        return None
+    ids = {n["id"] for n in frentes}
+    con = set()
+    for nid in nodos_con_reporte:
+        cur, vistos = nodos.get(nid), set()
+        while cur and cur["id"] not in vistos:
+            if cur["id"] in ids:
+                con.add(cur["id"])
+                break
+            vistos.add(cur["id"])
+            cur = nodos.get(cur.get("parent_id"))
+    faltan = [n.get("name") or "" for n in sorted(frentes, key=_nodo_key) if n["id"] not in con]
+    return {"total": len(frentes), "con_reporte": len(con), "sin_reporte": faltan}
+
+
+def _reporte_dir_variacion(serie: list) -> Optional[float]:
+    """% de cambio de hoy contra el promedio de los últimos días CON dato. None si no hay con qué comparar."""
+    if not serie or serie[-1] is None:
+        return None
+    previos = [v for v in serie[:-1] if v is not None][-REPORTE_DIR_DIAS_PROMEDIO:]
+    if not previos:
+        return None
+    promedio = sum(previos) / len(previos)
+    return (serie[-1] - promedio) / promedio * 100 if promedio else None
+
+
+def _reporte_dir_indicadores(d: dict) -> list:
+    """Cifras clave [(título, valor, nota)] para la página 1, el correo y el WhatsApp.
+    El avance solo aparece si viene de Dirac."""
+    out = []
+    av = d.get("avance") or {}
+    if av.get("real_pct") is not None:
+        dif = av["real_pct"] - av["prog_pct"]
+        out.append(("Avance real (Dirac)", f"{av['real_pct']:.1f}%", f"programado {av['prog_pct']:.1f}% ({dif:+.1f} pts)"))
+    fz = d.get("fuerza") or {}
+    for titulo, clave in (("Personal en obra", "personal"), ("Equipo y maquinaria", "equipo")):
+        serie = fz.get("serie_" + clave) or []
+        if not serie or serie[-1] is None:
+            out.append((titulo, "—", "sin dato hoy"))
+            continue
+        var = _reporte_dir_variacion(serie)
+        out.append((titulo, f"{serie[-1]:g}", "sin días previos" if var is None else f"{var:+.0f}% vs. días previos"))
+    cal = d.get("calidad")
+    if cal is not None:
+        out.append(("Concreto colado", f"{sum(c['m3'] for c in cal['colados']):g} m³", f"{len(cal['colados'])} colado(s)"))
+    cob = d.get("cobertura")
+    if cob:
+        out.append(("Frentes con reporte", f"{cob['con_reporte']} de {cob['total']}", f"{d.get('reportes_hoy', 0)} reporte(s)"))
+    pend = d.get("pendientes")
+    if pend:
+        out.append(("Pendientes abiertos", f"{pend['abiertos']}", f"{pend['resueltos_hoy']} resuelto(s) hoy"))
+    return out
+
+
+def _reporte_dir_texto(d: dict) -> str:
+    """Resumen corto en texto (cuerpo del correo y pie del WhatsApp)."""
+    lineas = [f"Reporte diario · {d['proyecto']}", _fecha_larga_dir(d["fecha"]).capitalize(), ""]
+    lineas += [f"• {t}: {v} ({n})" for t, v, n in _reporte_dir_indicadores(d)]
+    lineas += ["", "El detalle va en el PDF adjunto. Documento interno generado por SynCo."]
+    return "\n".join(lineas)
 
 
 async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
@@ -8620,7 +8747,9 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
     ini, fin = ini_local.astimezone(timezone.utc), (ini_local + timedelta(days=1) - timedelta(microseconds=1)).astimezone(timezone.utc)
     datos: dict = {"proyecto": project.get("name") or "Proyecto", "fecha": fecha, "errores": [],
                    "logo_b64": project.get("constructora_logo"), "marca": marca_de(project)}
-    nodos = {n["id"]: n.get("name") or "" async for n in db.location_nodes.find({"project_id": pid}, {"id": 1, "name": 1})}
+    arbol = {n["id"]: n async for n in db.location_nodes.find(
+        {"project_id": pid}, {"_id": 0, "id": 1, "name": 1, "parent_id": 1, "depth": 1, "order": 1})}
+    nodos = {nid: n.get("name") or "" for nid, n in arbol.items()}
 
     async def seccion(nombre: str, coro):
         try:
@@ -8681,27 +8810,9 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
         return {"tmax": max(t) if t else None, "tmin": min(t) if t else None, "viento": max(w) if w else None, "lluvia": max(p) if p else None}
 
     async def fuerza() -> dict:
-        matriz = await _ft_matriz_mensual(pid, fecha.year, fecha.month)
-
-        def del_dia(cat: str) -> list:
-            filas = [(n, d.get(fecha.day) or 0) for n, d in matriz.get(cat, {}).items()]
-            return sorted([f for f in filas if f[1] > 0], key=lambda f: (-f[1], f[0].lower()))
-
-        equipo = del_dia("maquinaria")
-        alias = _ft_mapa_alias((project or {}).get("equipo_alias"))
-        # La matriz mensual solo deja el equipo que coincide con la lista de la pantalla Equipo; lo
-        # reportado hoy con otro nombre se perdía y el PDF decía "sin equipo". Se suma lo que falte.
-        conocidos = {_ft_key(n) for n, _q in equipo}
-        crudo: dict = {}
-        async for r in db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lte": fin}}, {"equipment": 1}):
-            for s in (r.get("equipment") or []):
-                qty, desc = _parse_qty_desc(s)
-                desc = _ft_oficial(_ft_nombre_reportado(
-                    desc, {**{_ft_key(n): n for n in matriz.get("maquinaria", {})}, **alias}), alias)
-                if desc and qty > 0 and _ft_key(desc) not in conocidos:
-                    crudo[desc] = crudo.get(desc, 0) + qty
-        if crudo:
-            equipo = sorted(equipo + list(crudo.items()), key=lambda f: (-f[1], f[0].lower()))
+        serie = await _reporte_dir_fuerza_serie(pid, project, fecha)
+        datos["cobertura"] = _reporte_dir_cobertura(arbol, serie["nodos_hoy"])
+        datos["reportes_hoy"] = serie["reportes_hoy"]
 
         asist = await _asistencia_calcular(pid, fecha, fecha)
         cuenta = {"ok": 0, "just": 0, "no": 0, "pend": 0}
@@ -8709,7 +8820,9 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
             c = _asistencia_celda(per, iso, asist)
             if c in cuenta:
                 cuenta[c] += 1
-        return {"personal": del_dia("personal"), "equipo": equipo,
+        return {"personal": serie["personal_hoy"], "equipo": serie["equipo_hoy"],
+                "dias": serie["dias"], "serie_personal": serie["personal"], "serie_equipo": serie["equipo"],
+                "posibles_dobles": serie["posibles_dobles"],
                 "supervision": {"total": len(asist["personas"]), "asistieron": cuenta["ok"], "justificadas": cuenta["just"],
                                 "faltas": cuenta["no"], "sin_registro": cuenta["pend"]}}
 
@@ -8729,7 +8842,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     from reportlab.lib.colors import HexColor, white
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.utils import ImageReader
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, CondPageBreak
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, CondPageBreak, PageBreak
     from xml.sax.saxutils import escape
 
     AZUL, GRIS, LINEA = HexColor("#1F3864"), HexColor("#555555"), HexColor("#9A9A9A")
@@ -8803,6 +8916,84 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             x += 36 + len(nombre) * 4.2
         return dib
 
+    def barras_dibujo(titulo, dias, valores, color):
+        """Barras por día; un día sin captura se marca "s/d" (no es cero)."""
+        from reportlab.graphics.shapes import Drawing, Line, String, Rect
+        ancho, alto = W / 2 - 6, 4.8 * cm
+        dib = Drawing(ancho, alto)
+        izq, abajo, arriba = 2, 24, 18
+        pw, ph = ancho - 2 * izq, alto - abajo - arriba
+        tope = max((v for v in valores if v is not None), default=0) or 1
+        previos = [v for v in valores[:-1] if v is not None][-REPORTE_DIR_DIAS_PROMEDIO:]
+        dib.add(String(izq, alto - 9, titulo, fontName="Times-Bold", fontSize=9.5, fillColor=AZUL))
+        paso = pw / max(len(dias), 1)
+        for i, (dia, v) in enumerate(zip(dias, valores)):
+            x = izq + i * paso
+            medio = x + paso / 2
+            if v is None:
+                dib.add(String(medio, abajo + 3, "s/d", fontName="Times-Italic", fontSize=6, textAnchor="middle", fillColor=GRIS))
+            else:
+                h = ph * v / tope
+                hoy = i == len(dias) - 1
+                dib.add(Rect(x + 1.5, abajo, paso - 3, h, strokeColor=None, fillColor=HexColor(color if hoy else "#B4BCCB")))
+                # La cifra va en la base de la barra para que la línea de promedio no la tache.
+                dentro = h >= 11
+                dib.add(String(medio, abajo + 3 if dentro else abajo + h + 2, f"{v:g}", fontName="Times-Bold", fontSize=6.5,
+                               textAnchor="middle", fillColor=white if hoy and dentro else HexColor("#111111")))
+            dib.add(String(medio, abajo - 9, str(dia.day), fontName="Times-Roman", fontSize=6.5, textAnchor="middle", fillColor=GRIS))
+        dib.add(Line(izq, abajo, izq + pw, abajo, strokeColor=LINEA, strokeWidth=0.6))
+        nota = f"{dias[0].day} {_RD_MESES[dias[0].month - 1][:3]} – {dias[-1].day} {_RD_MESES[dias[-1].month - 1][:3]}"
+        if previos:
+            promedio = sum(previos) / len(previos)
+            y = abajo + ph * promedio / tope
+            dib.add(Line(izq, y, izq + pw, y, strokeColor=HexColor("#111111"), strokeWidth=0.7, strokeDashArray=[3, 2]))
+            nota += f" · línea: promedio previo ({promedio:.0f})"
+        dib.add(String(izq, 3, nota, fontName="Times-Italic", fontSize=7, fillColor=GRIS))
+        return dib
+
+    def pagina_resumen():
+        """Página 1: indicadores, tendencias y curva S (Dirac)."""
+        out = []
+        av = d.get("avance") or {}
+        sem = {"verde": ("#047857", "EN TIEMPO"), "amarillo": ("#B45309", "ATENCIÓN"), "rojo": ("#B91C1C", "EN RIESGO")}.get(av.get("semaforo") or "")
+        if sem:
+            spi = f" · SPI {float(av['spi']):.2f}" if av.get("spi") not in (None, "") else ""
+            out.append(Paragraph(f'Estado del proyecto (Dirac): <font color="{sem[0]}"><b>{sem[1]}</b></font>{spi}',
+                                 ParagraphStyle("sem", parent=base, alignment=1)))
+        cifras = _reporte_dir_indicadores(d)
+        if cifras:
+            st_t = ParagraphStyle("kt", parent=chico, alignment=1)
+            st_v = ParagraphStyle("kv", parent=negrita, alignment=1, fontSize=18, leading=22, textColor=AZUL)
+            celdas = [[Paragraph(escape(t), st_t), Paragraph(escape(v), st_v), Paragraph(escape(n), st_t)] for t, v, n in cifras]
+            filas = [celdas[i:i + 3] for i in range(0, len(celdas), 3)]
+            filas[-1] += [""] * (3 - len(filas[-1]))
+            t = Table(filas, colWidths=[W / 3] * 3)
+            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
+            out += [Spacer(1, 6), t]
+        fz = d.get("fuerza")
+        if fz and fz.get("dias"):
+            lado = Table([[barras_dibujo("Personal en obra", fz["dias"], fz["serie_personal"], "#1F3864"),
+                           barras_dibujo("Equipo y maquinaria", fz["dias"], fz["serie_equipo"], "#C55A11")]], colWidths=[W / 2] * 2)
+            lado.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+            out += [sec("Tendencia de personal y equipo"), lado]
+        if av.get("curva"):
+            out += [sec("Curva S acumulada (% del contrato) · Dirac"), curva_dibujo(av["curva"]),
+                    Paragraph("En la curva, el real son las estimaciones acumuladas (no cambia día con día); la cifra de arriba es el importe ejecutado según Dirac.",
+                              ParagraphStyle("pie_c", parent=chico, alignment=1))]
+        avisos = []
+        cob = d.get("cobertura")
+        if cob and cob["sin_reporte"]:
+            faltan = cob["sin_reporte"]
+            avisos.append("Sin reporte hoy: " + ", ".join(faltan[:8]) + (f" y {len(faltan) - 8} más" if len(faltan) > 8 else "") + ".")
+        if fz and fz.get("posibles_dobles"):
+            avisos.append("Posible conteo doble (mismo equipo sumado de 2 o más reportes): " + ", ".join(fz["posibles_dobles"][:6]) + ".")
+        corte = datetime.now(timezone.utc).astimezone(MX_TZ)
+        avisos.append(f"Generado el {corte:%d/%m/%Y} a las {corte:%H:%M}; lo capturado después no está incluido. s/d = sin dato.")
+        out.append(Spacer(1, 6))
+        out += [Paragraph(escape(a), chico) for a in avisos]
+        return out
+
     story = []
     logo = None
     try:
@@ -8832,11 +9023,13 @@ def _reporte_dir_pdf(d: dict) -> bytes:
               Spacer(1, 3),
               Paragraph(escape(_fecha_larga_dir(d["fecha"]).capitalize()), ParagraphStyle("f", parent=centro, fontName="Times-Bold", fontSize=10.5, leading=13)),
               Spacer(1, 4)]
+    story += pagina_resumen()
+    story.append(PageBreak())
 
     # --- Avance ---
     story += [CondPageBreak(3.5 * cm), sec("1. Avance del proyecto")]
     av = d.get("avance")
-    if av and (av.get("resumen") or av.get("curva")):
+    if av and (av.get("resumen") or av.get("frentes")):
         if av.get("resumen"):
             sem = {"verde": ("#047857", "EN TIEMPO"), "amarillo": ("#B45309", "ATENCIÓN"), "rojo": ("#B91C1C", "EN RIESGO")}.get(av.get("semaforo") or "")
             fila = [P(av["resumen"], negrita)]
@@ -8845,17 +9038,13 @@ def _reporte_dir_pdf(d: dict) -> bytes:
                 fila.append(Paragraph(f'<font color="{sem[0]}"><b>{sem[1]}</b></font>' + (f" · SPI {float(av['spi']):.2f}" if av.get("spi") not in (None, "") else ""), base))
                 anchos = [0.68, 0.32]
             story.append(tabla([fila], anchos, cabecera=False))
-        if av.get("curva"):
-            story += [Spacer(1, 6), Paragraph("Curva S acumulada (% del contrato)", ParagraphStyle("ct2", parent=negrita, alignment=1)),
-                      Spacer(1, 2), curva_dibujo(av["curva"]),
-                      Paragraph(f"Curva S programado vs real. Fuente: {escape(av.get('fuente') or '')}.", ParagraphStyle("pie_c", parent=chico, alignment=1))]
         if av.get("frentes"):
             filas = [[P(h, negrita) for h in ("N°", "Frente", "Avance físico", "Avance financiero")]]
             for r in av["frentes"]:
                 filas.append([P(r[0]), P(r[1]), P(r[2]), P(r[3])])
             story += [Spacer(1, 4), tabla(filas, [0.07, 0.55, 0.19, 0.19])]
     else:
-        story.append(vacio("Sin datos de avance: el proyecto no está conectado a Dirac ni tiene curva programada."))
+        story.append(vacio("Sin datos de avance: no hay información cargada desde Dirac para este proyecto."))
 
     # --- Alertas y pendientes ---
     story += [CondPageBreak(3.5 * cm), sec("2. Alertas y pendientes")]
@@ -9047,6 +9236,25 @@ def _enviar_smtp_adjunto_sync(destinos: List[str], asunto: str, cuerpo: str, adj
         server.quit()
 
 
+async def _reporte_dir_whatsapp(destinos: List[str], pdf: bytes, nombre: str, texto: str) -> List[str]:
+    """Manda el PDF como documento (Whapi) a cada destino. Devuelve los que fallaron."""
+    media = f"data:application/pdf;name={nombre};base64,{base64.b64encode(pdf).decode('ascii')}"
+    headers = {"Authorization": f"Bearer {WHAPI_TOKEN}", "Accept": "application/json"}
+    fallidos: List[str] = []
+    async with httpx.AsyncClient(timeout=60) as hc:
+        for destino in destinos:
+            try:
+                r = await hc.post(f"{WHAPI_URL.rstrip('/')}/messages/document", headers=headers,
+                                  json={"to": destino, "media": media, "filename": nombre, "caption": texto[:1000]})
+                if r.status_code >= 300:
+                    log.warning("[reporte_directivos] Whapi respondió %s al enviar a ***%s", r.status_code, destino[-9:])
+                    fallidos.append(destino)
+            except Exception as e:  # noqa: BLE001
+                log.warning("[reporte_directivos] WhatsApp a ***%s falló: %s", destino[-9:], type(e).__name__)
+                fallidos.append(destino)
+    return fallidos
+
+
 def _fecha_cdmx_hoy() -> date:
     return datetime.now(timezone.utc).astimezone(MX_TZ).date()
 
@@ -9057,21 +9265,39 @@ async def _reporte_dir_generar(pid: str, project: dict, fecha: date) -> bytes:
 
 
 async def _reporte_dir_enviar(pid: str, project: dict, cfg: dict, fecha: date) -> dict:
-    """Genera y envía el PDF. Levanta excepción si no se pudo; el llamador decide qué hacer."""
+    """Genera el PDF y lo manda por correo y/o WhatsApp. Un canal que falla no impide el otro:
+    lo no entregado vuelve en `correos_fallidos` / `whatsapp_fallidos`. Levanta ValueError si no
+    hay a quién o con qué enviar."""
     correos = cfg.get("correos") or []
-    if not correos:
-        raise ValueError("No hay correos configurados")
-    if not smtp_configurado():
-        raise ValueError("El servidor de correo no está configurado (SMTP_HOST)")
-    pdf = await _reporte_dir_generar(pid, project, fecha)
+    whatsapp = cfg.get("whatsapp") or []
+    if not correos and not whatsapp:
+        raise ValueError("No hay correos ni WhatsApp configurados")
+    if not ((correos and smtp_configurado()) or (whatsapp and WHAPI_TOKEN)):
+        raise ValueError("El servidor no tiene configurado el correo (SMTP_HOST) o WhatsApp (WHAPI_TOKEN) para esos destinatarios")
+    datos = await _reporte_dir_datos(pid, project, fecha)
+    pdf = await asyncio.to_thread(_reporte_dir_pdf, datos)
     nombre_proy = _safe_filename(project.get("name") or "proyecto")
     archivo = f"Reporte-diario-{nombre_proy}-{fecha.isoformat()}.pdf"
     asunto = f"Reporte diario · {project.get('name') or 'Proyecto'} · {fecha.strftime('%d/%m/%Y')}"
-    cuerpo = (f"Reporte diario de avance del {_fecha_larga_dir(fecha)}.\n\n"
-              "Se adjunta el resumen del día: avance y curva S, control de calidad, actividades, alertas y clima.\n\n"
-              "Documento interno. Generado automáticamente por SynCo.")
-    await asyncio.to_thread(_enviar_smtp_adjunto_sync, correos, asunto, cuerpo, pdf, archivo)
-    return {"enviados": len(correos), "archivo": archivo}
+    texto = _reporte_dir_texto(datos)
+    r = {"enviados": 0, "whatsapp_enviados": 0, "correos_fallidos": [], "whatsapp_fallidos": [], "errores": [], "archivo": archivo}
+    if correos:
+        try:
+            if not smtp_configurado():
+                raise ValueError("sin configurar")
+            await asyncio.to_thread(_enviar_smtp_adjunto_sync, correos, asunto, texto, pdf, archivo)
+            r["enviados"] = len(correos)
+        except Exception as e:  # noqa: BLE001
+            log.exception("[reporte_directivos] correo falló (proyecto %s)", pid)
+            r["correos_fallidos"] = list(correos)
+            r["errores"].append(f"Correo: {e if isinstance(e, ValueError) else type(e).__name__}")
+    if whatsapp:
+        fallidos = await _reporte_dir_whatsapp(whatsapp, pdf, archivo, texto) if WHAPI_TOKEN else list(whatsapp)
+        r["whatsapp_fallidos"] = fallidos
+        r["whatsapp_enviados"] = len(whatsapp) - len(fallidos)
+        if fallidos:
+            r["errores"].append(f"WhatsApp: {len(fallidos)} destino(s) no recibieron" if WHAPI_TOKEN else "WhatsApp: sin configurar")
+    return r
 
 
 @api.get("/projects/{pid}/reporte-directivos/config")
@@ -9105,11 +9331,20 @@ async def put_reporte_dir_config(pid: str, body: ReporteDirectivosConfigIn, user
         if len(limpios) > REPORTE_DIR_MAX_CORREOS:
             raise HTTPException(400, f"Máximo {REPORTE_DIR_MAX_CORREOS} correos")
         upd["correos"] = limpios
+    if body.whatsapp is not None:
+        try:
+            destinos = list(dict.fromkeys(_reporte_dir_destino_whatsapp(w) for w in body.whatsapp if (w or "").strip()))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if len(destinos) > REPORTE_DIR_MAX_WHATSAPP:
+            raise HTTPException(400, f"Máximo {REPORTE_DIR_MAX_WHATSAPP} destinos de WhatsApp")
+        upd["whatsapp"] = destinos
     if body.activo is not None:
         upd["activo"] = body.activo
     actual = await db.reporte_directivos_config.find_one({"project_id": pid}) or {}
-    if upd.get("activo") and not (upd.get("correos", actual.get("correos"))):
-        raise HTTPException(400, "Agrega al menos un correo antes de activar el envío automático")
+    if upd.get("activo", actual.get("activo")) and not (
+            upd.get("correos", actual.get("correos")) or upd.get("whatsapp", actual.get("whatsapp"))):
+        raise HTTPException(400, "Agrega al menos un correo o un WhatsApp antes de activar el envío automático")
     if upd:
         upd["updated_at"] = datetime.now(timezone.utc)
         await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": upd, "$setOnInsert": {"project_id": pid}}, upsert=True)
@@ -9128,17 +9363,28 @@ async def descargar_reporte_dir(pid: str, fecha: Optional[str] = None, user: dic
 
 @api.post("/projects/{pid}/reporte-directivos/enviar")
 async def enviar_reporte_dir_ahora(pid: str, fecha: Optional[str] = None, user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
-    """Envío inmediato a los correos configurados (sirve para probar). No cuenta como el envío automático del día."""
+    """Envío inmediato a los destinatarios configurados (sirve para probar). No cuenta como el envío automático del día."""
     project = await ensure_project_access(user, pid)
     cfg = await db.reporte_directivos_config.find_one({"project_id": pid}) or {}
     dia = _fecha_flexible(fecha) if fecha else _fecha_cdmx_hoy()
     try:
-        return await _reporte_dir_enviar(pid, project, cfg, dia)
+        r = await _reporte_dir_enviar(pid, project, cfg, dia)
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001
         log.exception("[reporte_directivos] envío manual falló (proyecto %s)", pid)
-        raise HTTPException(502, f"No se pudo enviar el correo ({type(e).__name__})")
+        raise HTTPException(502, f"No se pudo enviar el reporte ({type(e).__name__})")
+    if not (r["enviados"] or r["whatsapp_enviados"]):
+        raise HTTPException(502, "No se pudo enviar. " + "; ".join(r["errores"]))
+    return r
+
+
+def _reporte_dir_por_enviar(cfg: dict, hoy: str) -> dict:
+    """En un reintento del mismo día, solo los destinos que faltan (y que sigan configurados)."""
+    pend = cfg.get("pendiente_envio") or {}
+    if pend.get("fecha") != hoy:
+        return cfg
+    return {**cfg, **{k: [x for x in (pend.get(k) or []) if x in (cfg.get(k) or [])] for k in ("correos", "whatsapp")}}
 
 
 async def _reporte_directivos_loop() -> None:
@@ -9169,10 +9415,17 @@ async def _reporte_directivos_loop() -> None:
                     project = await db.projects.find_one({"id": pid})
                     if not project or project.get("archived"):
                         continue
-                    r = await _reporte_dir_enviar(pid, project, cfg, local.date())
-                    await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": {
-                        "ultimo_envio_fecha": hoy, "ultimo_envio_en": datetime.now(timezone.utc), "ultimo_envio_estado": f"Enviado a {r['enviados']} correo(s)"}})
-                    log.info("[reporte_directivos] %s: enviado a %d correo(s)", project.get("name") or pid, r["enviados"])
+                    r = await _reporte_dir_enviar(pid, project, _reporte_dir_por_enviar(cfg, hoy), local.date())
+                    estado = f"Enviado a {r['enviados']} correo(s) y {r['whatsapp_enviados']} WhatsApp"
+                    upd = {"ultimo_envio_en": datetime.now(timezone.utc), "ultimo_envio_estado": estado,
+                           "pendiente_envio": {"fecha": hoy, "correos": r["correos_fallidos"], "whatsapp": r["whatsapp_fallidos"]}}
+                    if r["errores"]:
+                        # Sin ultimo_envio_fecha el loop reintenta, solo con lo pendiente.
+                        upd["ultimo_envio_estado"] = f"{estado}. Falló (intento {intentos}/{REPORTE_DIR_MAX_INTENTOS}): {'; '.join(r['errores'])[:150]}"
+                    else:
+                        upd["ultimo_envio_fecha"] = hoy
+                    await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": upd})
+                    log.info("[reporte_directivos] %s: %s", project.get("name") or pid, upd["ultimo_envio_estado"])
                 except Exception as e:  # noqa: BLE001
                     log.exception("[reporte_directivos] envío falló (proyecto %s, intento %d)", pid, intentos)
                     await db.reporte_directivos_config.update_one({"project_id": pid}, {"$set": {

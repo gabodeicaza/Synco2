@@ -822,12 +822,14 @@ export interface TrazConcreto {
   created_by: string;
 }
 export interface TrazImportResultado { creados: number; duplicados: number; omitidas: string[]; hojas: Record<string, number> }
-// === Reporte diario a directivos (PDF por correo) =========================
+// === Reporte diario a directivos (PDF por correo y WhatsApp) ==============
 export interface ReporteDirectivosConfig {
   activo: boolean;
   hora: string; // HH:MM, hora de CDMX
   dias: 'lun_vie' | 'todos';
   correos: string[];
+  whatsapp: string[]; // números con lada de país o IDs de grupo (...@g.us)
+  whatsapp_configurado: boolean;
   ultimo_envio_fecha?: string | null;
   ultimo_envio_en?: string | null;
   ultimo_envio_estado?: string | null;
@@ -3513,12 +3515,12 @@ export const api = {
     _downloadFile(`${BASE}/projects/${pid}/control-calidad/${rid}/pdf`, 'control-calidad.pdf', 'No se pudo descargar el PDF'),
   listTrazConcreto: (pid: string) => request<TrazConcreto[]>('GET', `/projects/${pid}/trazabilidad-concreto`),
   reporteDirGetConfig: (pid: string) => request<ReporteDirectivosConfig>('GET', `/projects/${pid}/reporte-directivos/config`),
-  reporteDirPutConfig: (pid: string, body: Partial<Pick<ReporteDirectivosConfig, 'activo' | 'hora' | 'dias' | 'correos'>>) =>
+  reporteDirPutConfig: (pid: string, body: Partial<Pick<ReporteDirectivosConfig, 'activo' | 'hora' | 'dias' | 'correos' | 'whatsapp'>>) =>
     request<ReporteDirectivosConfig>('PUT', `/projects/${pid}/reporte-directivos/config`, body),
   reporteDirDescargar: (pid: string, fecha?: string) =>
     _downloadFile(`${BASE}/projects/${pid}/reporte-directivos/pdf${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`, 'reporte-diario.pdf', 'No se pudo generar el PDF'),
   reporteDirEnviar: (pid: string, fecha?: string) =>
-    request<{ enviados: number; archivo: string }>('POST', `/projects/${pid}/reporte-directivos/enviar${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`),
+    request<{ enviados: number; whatsapp_enviados: number; errores: string[]; archivo: string }>('POST', `/projects/${pid}/reporte-directivos/enviar${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`),
   exportTrazConcretoXlsx: (pid: string, mes: string) =>
     _downloadFile(`${BASE}/projects/${pid}/trazabilidad-concreto/export.xlsx?mes=${encodeURIComponent(mes)}`, 'DIR-CAL-008.xlsx', 'No se pudo exportar el Excel'),
   createTrazConcreto: (pid: string, body: Partial<Omit<TrazConcreto, 'id' | 'project_id' | 'created_by'>>) =>
