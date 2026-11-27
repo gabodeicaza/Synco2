@@ -82,12 +82,16 @@ export function mapEquipoRows(rows: any[][]): EquipoRow[] {
   }
 
   // 1. Encontrar la fila de encabezados (buscando "nombre" o "equipo")
-  let headerRowIdx = rows.findIndex(row =>
-    row && Array.isArray(row) && row.some(cell => {
-      const c = cleanStr(cell);
-      return c.includes('nombre') || c.includes('equipo') || c.includes('descrip');
-    })
-  );
+  // Un nombre como "Equipo de topografía" NO es encabezado: la fila solo lo es si la celda es
+  // exactamente un título de columna o si además trae columnas de marca/modelo/serie.
+  const esTitulo = /^(nombre|descripcion|equipo|maquinaria|item)( (del?|y|\/) ?(equipo|maquinaria))?$/;
+  const headerRowIdx = rows.findIndex(row => {
+    if (!row || !Array.isArray(row)) return false;
+    const celdas = Array.from(row, cleanStr);
+    if (celdas.some(c => esTitulo.test(c))) return true;
+    return celdas.some(c => /nombre|equipo|descrip|maquinaria/.test(c))
+      && celdas.some(c => /^(marca|modelo|serie|no\.? ?(de )?serie|placas?|brand|model|serial)\b/.test(c));
+  });
 
   let idxNombre = 0, idxMarca = 1, idxModelo = 2, idxSerie = 3;
   let startDataIdx = 0;
