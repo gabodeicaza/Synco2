@@ -1740,7 +1740,7 @@ export default function ProjectDetailScreen() {
               <ActionTile
                 icon="document-text-outline"
                 title="Datos de contrato"
-                subtitle="Obra y supervisión . Montos . Periodo . Anticipo (slide del informe PPTX)"
+                subtitle="Obra y supervisión . Montos . Periodo . Anticipo (salen en los informes)"
                 onPress={() => setContratoModalOpen(true)}
               />
               <ActionTile

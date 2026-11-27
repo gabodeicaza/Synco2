@@ -199,13 +199,6 @@ export const MODULOS: ModuloDef[] = [
     area: 'Seguridad',
   },
   {
-    key: 'ficha_proyecto',
-    label: 'Ficha del proyecto',
-    subtitle: 'Cliente, servicio, contrato, plazo, residente y monto (calculada de los datos del proyecto)',
-    icon: 'id-card-outline',
-    area: 'Ingeniería',
-  },
-  {
     key: 'resumen_periodo',
     label: 'Resumen del periodo',
     subtitle: 'Avance físico y financiero, semáforo y mensajes clave que abren el informe',

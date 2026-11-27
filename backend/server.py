@@ -240,9 +240,9 @@ MODULOS_KEYS = {
     "avance_obra", "estimaciones", "pendientes_generales", "aspectos_sociales",
     "indicadores_seguridad", "juntas_trabajo", "supervision_ambiental",
     "actividades_particulares", "electromecanica", "capacidades_operadores",
-    # Formato Innova: ficha (sale de los datos del proyecto) y resumen del periodo
-    # (avance, semáforo y mensajes clave que se capturan por informe).
-    "ficha_proyecto", "resumen_periodo",
+    # Formato Innova: resumen del periodo (avance, semáforo y mensajes clave que se
+    # capturan por informe). La Ficha del proyecto no es un módulo: sale siempre.
+    "resumen_periodo",
 }
 MODULOS_DIARIOS = MODULOS_KEYS
 MODULOS_SEMANALES = MODULOS_KEYS
@@ -379,7 +379,7 @@ def _contrato_bloques(proj: dict) -> list:
             continue
         lineas = []
         if d.get("objeto"):
-            lineas.append((etq + ":", f"\u201c{d['objeto']}\u201d."))
+            lineas.append((etq + ":", f"\u201c{d['objeto'].upper()}\u201d."))
         if d.get("empresa"):
             lineas.append(("EMPRESA:", d["empresa"].upper()))
         if d.get("contrato"):
@@ -1601,6 +1601,11 @@ class ReportIn(BaseModel):
     # Valores de los campos libres que el Área define (p. ej. banderilleros):
     # {id_del_campo: valor}. Solo se guardan los que el Área tiene configurados.
     campos_extra: Dict[str, Any] = Field(default_factory=dict)
+    # Actividades que además se registran en un módulo (Seguridad, Calidad,
+    # Ambiental): [{uid, destino, texto, jerarquia, datos}], ver `_envios_procesar`.
+    # Es una lista libre a propósito: un envío mal formado nunca debe rechazar el
+    # reporte (podría venir de la cola sin conexión).
+    envios: List[dict] = Field(default_factory=list)
 
 
 class ReportOut(BaseModel):
@@ -1920,7 +1925,7 @@ TIPOS_OBRA: dict = {
         "modulos": {
             "seguridad_higiene": _EN_DSM, "gestion_riesgos": _EN_SM, "estado_tiempo": _EN_DSM,
             "tabla_resumen": _EN_SM, "estudios_proyecto": _EN_M,
-            "ficha_proyecto": _EN_DSM, "resumen_periodo": _EN_DSM,
+            "resumen_periodo": _EN_DSM,
         },
         "plantillas": [
             "obra_civil", "calidad_colados", "calidad_acero", "calidad_revision_acero",
@@ -2350,6 +2355,7 @@ async def startup_event():
     # [OFFLINE 2026-08-07] sparse=True: reportes sin client_id (clientes viejos)
     # no deben colisionar entre si en el índice único.
     await _crear_indice(db.reports, "client_id", unique=True, sparse=True)
+    await _crear_indice(db.report_envios, [("report_id", 1), ("uid", 1)], unique=True)
     await _crear_indice(db.asistencia, [("project_id", 1), ("fecha", 1), ("user_id", 1), ("tipo", 1)])
     await _crear_indice(db.announcements, [("project_id", 1), ("pinned", -1), ("created_at", -1)])
     # TTL: Mongo purga automaticamente noticias vencidas (expires_at en el pasado).
@@ -3594,7 +3600,8 @@ _DIRAC_IVA_TASA = Decimal("0.16")
 def _dirac_supervision_dc(c: dict, proj: Optional[dict] = None) -> dict:
     """Campos del bloque SUPERVISIÓN de `datos_contrato` a partir del contrato de Dirac, con el
     mismo formato de la diapositiva "DATOS DE CONTRATO": objeto, empresa, contrato, ubicación,
-    periodo, Monto, IVA (16%), Monto con IVA y Anticipo. Lo que Dirac no trae (ubicación, % de
+    periodo, Monto, IVA (16%), Monto con IVA y Anticipo. El objeto y la empresa capturados a mano
+    mandan (Dirac trae el nombre corto, no el texto legal del contrato). Lo que Dirac no trae (ubicación, % de
     anticipo) se toma de lo capturado a mano en Datos de contrato > Supervisión (o, para la
     ubicación, de la obra: es la misma línea). Lo capturado a mano que Dirac no maneja
     (superintendente, servicio, residente...) se conserva."""
@@ -3602,8 +3609,8 @@ def _dirac_supervision_dc(c: dict, proj: Optional[dict] = None) -> dict:
     manual = dict(dc_prev.get("supervision") or {})
     obra = dc_prev.get("obra") or {}
     sup = {k: v for k, v in manual.items() if k in _DATOS_CONTRATO_SOLO_FICHA}
-    sup["objeto"] = str(c.get("obra") or manual.get("objeto") or "")
-    sup["empresa"] = str(c.get("contratista") or manual.get("empresa") or "")
+    sup["objeto"] = str(manual.get("objeto") or c.get("obra") or "")
+    sup["empresa"] = str(manual.get("empresa") or c.get("contratista") or "")
     sup["contrato"] = str(c.get("id_contrato") or manual.get("contrato") or "")
     ubic = c.get("ubicacion") or c.get("lugar") or manual.get("ubicacion") or obra.get("ubicacion")
     if ubic:
@@ -18801,6 +18808,175 @@ def _con_fotos(q: dict) -> dict:
 
 
 
+# === ENVÍOS DEL REPORTE A LOS MÓDULOS =======================================
+# Capturar una sola vez: una actividad del reporte puede crear además el registro
+# del módulo (un accidente entra a Seguridad e Higiene y por lo tanto a la Cruz
+# de Seguridad). Reglas:
+#   - Solo envía el Área dueña del módulo (`modulos_areas`, lo asigna el
+#     Coordinador) o la coordinación.
+#   - Un envío que no se puede aplicar NO rechaza el reporte: queda "omitido"
+#     con su motivo.
+#   - Reintentar o editar el reporte no duplica ni borra registros.
+#   - Los datos del envío (p. ej. el nombre del accidentado) viven en
+#     `report_envios`, no en el reporte, que leen todas las áreas.
+ENVIO_DESTINOS = {  # destino: (módulo, colección)
+    "seguridad": ("seguridad_higiene", "seguridad_reportes"),
+    "control_calidad": ("control_calidad", "control_calidad"),
+    "prueba_calidad": ("pruebas_calidad", "pruebas_calidad"),
+    "ambiental": ("impacto_ambiental", "ambiental_auditoria"),
+}
+ENVIOS_MAX = 20
+ENVIO_MAX_FOTOS_CALIDAD = 6  # Control de calidad guarda una foto por registro
+
+
+def _envio_permitido(user: dict, project: dict, modulo: str) -> bool:
+    if user.get("role") in (ROLE_COORD, ROLE_SUB, ROLE_JEFE):
+        return True
+    area = (project.get("modulos_areas") or {}).get(modulo)
+    return bool(area) and user.get("area_id") == area
+
+
+def _envio_docs(destino: str, envio: dict, reporte: dict, fotos: list, captions: list, fecha: str) -> List[dict]:
+    """Campos del registro (o registros) que genera un envío. ValueError si faltan datos."""
+    datos = envio.get("datos") if isinstance(envio.get("datos"), dict) else {}
+    texto = str(envio.get("texto") or "").strip()[:5000]
+    if not texto:
+        raise ValueError("La actividad está vacía")
+    ruta = " / ".join(reporte.get("node_path_names") or [])
+    jerarquia = str(envio.get("jerarquia") or "").strip().lower()
+    base = {"fecha": fecha, "jerarquia": jerarquia if jerarquia in JERARQUIAS_MODULO else "diario"}
+
+    def dato(clave: str, maxlen: int = 200) -> Optional[str]:
+        return _seguridad_clean(datos.get(clave), maxlen)
+
+    if destino == "seguridad":
+        tipo = datos.get("tipo_registro")
+        if tipo not in SEGURIDAD_TIPOS or tipo == "sin_accidentes":
+            raise ValueError("Falta el tipo de accidente")
+        return [{**base, "node_id": reporte.get("node_id"), "tipo_registro": tipo,
+                 "severidad": _SEGURIDAD_TIPO_A_SEVERIDAD[tipo], "descripcion": texto,
+                 "trabajador": dato("trabajador", 120),
+                 "contratista": _seguridad_clean(reporte.get("contratista"), 120),
+                 "ubicacion": _seguridad_clean(ruta, 200), "images": fotos[:10]}]
+    if destino == "ambiental":
+        tipo = datos.get("tipo")
+        if tipo not in ("cumplimiento", "incumplimiento"):
+            raise ValueError("Falta indicar si es cumplimiento o incumplimiento")
+        return [{**base, "tipo": tipo, "descripcion": texto, "notas": ruta or None, "images": fotos[:10]}]
+    if destino == "prueba_calidad":
+        nombres = reporte.get("node_path_names") or []
+        return [{**base, "node_id": reporte.get("node_id"), "frente": nombres[-1] if nombres else "General",
+                 "grupo": None, "localizacion": dato("localizacion"), "elemento": dato("elemento"),
+                 "muestra_no": dato("muestra_no"), "tipo": dato("tipo"), "observaciones": texto}]
+    return [{**base, "node_id": reporte.get("node_id"), "grupo": None, "descripcion": texto,
+             "pie": (captions[i] if i < len(captions) else "").strip() or None, "foto_origen": foto}
+            for i, foto in enumerate(fotos[:ENVIO_MAX_FOTOS_CALIDAD] or [None])]
+
+
+async def _envio_guardar(destino: str, coleccion: str, rid: str, campos: dict, reporte: dict,
+                         user: dict, nuevo: bool) -> None:
+    """Crea (o actualiza, solo lo que viene del reporte) un registro de módulo."""
+    campos = dict(campos)
+    if destino == "control_calidad":
+        foto = campos.pop("foto_origen")
+        campos["foto"] = await asyncio.to_thread(_normalize_photo_b64, foto) if foto else None
+        campos["thumb"] = await asyncio.to_thread(_compress_image_b64, campos["foto"]) if foto else None
+    ahora = datetime.now(timezone.utc)
+    if destino in ("control_calidad", "prueba_calidad"):
+        autor = {"created_by": user["id"], "created_by_name": user["name"]}
+        campos["updated_at"] = ahora
+    else:
+        autor = {"captured_by": user["id"], "captured_by_name": user["name"]}
+    if not nuevo:
+        await db[coleccion].update_one({"id": rid}, {"$set": campos})
+        return
+    # `created_at` del reporte: así cae en el mismo periodo aunque se sincronice tarde.
+    await db[coleccion].update_one({"id": rid}, {"$setOnInsert": {
+        **campos, **autor, "id": rid, "project_id": reporte["project_id"], "report_id": reporte["id"],
+        "created_at": reporte.get("created_at") or ahora,
+    }}, upsert=True)
+
+
+async def _envios_procesar(reporte: dict, envios: List[dict], fotos: list, user: dict) -> List[dict]:
+    """Aplica los envíos de un reporte ya guardado y devuelve el estado de cada uno."""
+    envios = [e for e in (envios or []) if isinstance(e, dict) and e.get("uid")][:ENVIOS_MAX]
+    if not envios:
+        return []
+    import hashlib
+    project = await db.projects.find_one({"id": reporte["project_id"]},
+                                         {"modulos": 1, "modulos_areas": 1, "zona_horaria": 1}) or {}
+    creado = reporte.get("created_at") or datetime.now(timezone.utc)
+    if creado.tzinfo is None:
+        creado = creado.replace(tzinfo=timezone.utc)
+    fecha = creado.astimezone(zona_proyecto(project)).date().isoformat()
+    captions = [str(c or "") for c in reporte.get("photo_captions") or []]
+    salida = []
+    for envio in envios:
+        uid, destino = str(envio["uid"])[:60], str(envio.get("destino") or "")
+        clave = {"report_id": reporte["id"], "uid": uid}
+        previo = await db.report_envios.find_one(clave, {"_id": 0})
+        if previo:
+            destino = previo["destino"]  # un envío no cambia de módulo
+        creado_antes = bool(previo) and previo.get("estado") == "creado"
+        info = {
+            **clave, "project_id": reporte["project_id"], "destino": destino,
+            "texto": str(envio.get("texto") or "").strip(),
+            "datos": envio.get("datos") if isinstance(envio.get("datos"), dict) else {},
+            "jerarquia": str(envio.get("jerarquia") or "diario"),
+            "creado_por": (previo or {}).get("creado_por") or user["id"],
+        }
+        resultado = {"uid": uid, "destino": destino, "estado": "omitido", "motivo": None}
+        try:
+            if destino not in ENVIO_DESTINOS:
+                raise ValueError("Destino desconocido")
+            modulo, coleccion = ENVIO_DESTINOS[destino]
+            if not _envio_permitido(user, project, modulo):
+                raise ValueError("Tu área no tiene asignado este módulo")
+            try:
+                _ensure_modulo_activo(project, modulo)
+            except HTTPException as exc:
+                raise ValueError(exc.detail)
+            docs = _envio_docs(destino, envio, reporte, fotos, captions, fecha)
+            firma = hashlib.sha1(repr(docs).encode("utf-8")).hexdigest()
+            if not (creado_antes and previo.get("firma") == firma):
+                ids = list((previo or {}).get("record_ids") or [])
+                for i, campos in enumerate(docs):
+                    rid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"envio:{reporte['id']}:{uid}:{i}"))
+                    nuevo = rid not in ids
+                    # Si ya existía y no está, lo borraron en el módulo: no se revive.
+                    await _envio_guardar(destino, coleccion, rid, campos, reporte, user, nuevo)
+                    if nuevo:
+                        ids.append(rid)
+                await db.report_envios.update_one(clave, {"$set": {
+                    **info, "estado": "creado", "motivo": None, "firma": firma, "record_ids": ids,
+                }}, upsert=True)
+            resultado["estado"] = "creado"
+        except ValueError as exc:
+            resultado["motivo"] = str(exc)
+        except Exception:
+            log.exception("[envios] no se pudo aplicar el envío %s del reporte %s", uid, reporte["id"])
+            resultado.update(estado="error", motivo="No se pudo guardar en el módulo")
+        if resultado["estado"] != "creado" and not creado_antes:
+            await db.report_envios.update_one(clave, {"$set": {
+                **info, "estado": resultado["estado"], "motivo": resultado["motivo"],
+            }}, upsert=True)
+        salida.append(resultado)
+    return salida
+
+
+@api.get("/reports/{rid}/envios")
+async def list_report_envios(rid: str, user: dict = Depends(current_user)):
+    """Envíos a módulos de un reporte; solo los de módulos que el usuario atiende (o los propios)."""
+    r = await db.reports.find_one({"id": rid}, {"project_id": 1})
+    if not r:
+        raise HTTPException(404, "Reporte no existe")
+    project = await ensure_project_access(user, r["project_id"])
+    rows = await db.report_envios.find({"report_id": rid}, {"_id": 0, "firma": 0}).to_list(length=100)
+    return [e for e in rows if e.get("creado_por") == user["id"]
+            or (e.get("destino") in ENVIO_DESTINOS
+                and _envio_permitido(user, project, ENVIO_DESTINOS[e["destino"]][0]))]
+
+
 @api.post("/reports")
 async def create_report(body: ReportIn, user: dict = Depends(current_user)):
     if user["role"] not in (ROLE_ESPECIALISTA, ROLE_COORD, ROLE_SUB, ROLE_JEFE):
@@ -18814,6 +18990,10 @@ async def create_report(body: ReportIn, user: dict = Depends(current_user)):
         if existing:
             existing.pop("_id", None)
             await fotos_store.hidratar_uno(db, existing)
+            # Por si el primer intento guardó el reporte pero no llegó a los módulos.
+            if body.envios and existing.get("captured_by") == user["id"]:
+                existing["envios"] = await _envios_procesar(
+                    existing, body.envios, existing.get("images") or [], user)
             return existing
     doc, node, path_names = await _preparar_doc_reporte(body, user)
     if body.client_id:
@@ -18841,6 +19021,7 @@ async def create_report(body: ReportIn, user: dict = Depends(current_user)):
     doc.pop("_id", None)
     doc["images"] = fotos_reporte  # la respuesta conserva el contrato anterior
     await _agendar_avisos_reporte_nuevo(doc, body, user, node, path_names)
+    doc["envios"] = await _envios_procesar(doc, body.envios, fotos_reporte, user)
     return doc
 
 
@@ -18907,6 +19088,7 @@ async def update_report(rid: str, body: ReportIn, user: dict = Depends(current_u
     await db.reports.replace_one({"id": rid}, doc)
     doc.pop("_id", None)
     doc["images"] = fotos_reporte
+    doc["envios"] = await _envios_procesar(doc, body.envios, fotos_reporte, user)
     return doc
 
 
@@ -30119,6 +30301,15 @@ async def export_reports_pdf(
         c.showPage()
         page_num += 1
 
+        # --- FICHA DEL PROYECTO (siempre, después de la portada) ----------
+        _ficha_paginas = 0
+        _ficha = _ficha_proyecto_seccion(proj)
+        if _ficha:
+            _ficha_desde = page_num
+            _indice_mark("mod:ficha_proyecto", _ficha["titulo"])
+            _draw_modulos_closing_pages({"ficha_proyecto": _ficha})
+            _ficha_paginas = page_num - _ficha_desde
+
         # --- SECCIÓN "ACTIVIDADES POR ÁREA" (justo después de Datos Generales) ---
         # Tabla de 2 columnas (Ubicación / Actividad) por cada Área del
         # proyecto, sourced del hub de Actividades Generales (misma fuente
@@ -32779,12 +32970,13 @@ async def export_reports_pdf(
             page_num += 1
 
         c.save()
-        return buf.getvalue(), section_page_indices, area_page_indices, _gd_page_count, _indice_marks
+        return buf.getvalue(), section_page_indices, area_page_indices, _gd_page_count, _indice_marks, _ficha_paginas
 
     # Render bloqueante en thread aparte → libera event loop
     indice_periodo = _indice_periodo_key(period_type, period)
     indice_cfg = await _indice_load_config(pid, indice_periodo)
-    pdf_bytes, section_page_indices, area_page_indices, gd_page_count, indice_marks = await asyncio.to_thread(_build_pdf_blocking)
+    pdf_bytes, section_page_indices, area_page_indices, gd_page_count, indice_marks, ficha_paginas = (
+        await asyncio.to_thread(_build_pdf_blocking))
 
     # ── Fusión con plantilla PDF institucional (si existe) ────────────────
     # Modo Superposición:
@@ -32800,7 +32992,7 @@ async def export_reports_pdf(
         try:
             pdf_bytes = await asyncio.to_thread(
                 _overlay_pdf_on_template, pdf_bytes, tpl_pdf,
-                section_page_indices, area_page_indices, gd_page_count,
+                section_page_indices, area_page_indices, gd_page_count, ficha_paginas,
             )
         except Exception as e:
             log.warning("template pdf merge failed: %s", e)
@@ -32840,6 +33032,7 @@ def _overlay_pdf_on_template(
     section_page_indices: Optional[List[int]] = None,  # deprecated (no-op)
     cover_bg_page_indices: Optional[List[int]] = None,  # portadillas de Área
     general_data_page_count: int = 1,  # nº de páginas de Datos Generales
+    paginas_antes_gd: int = 0,  # páginas entre la portada y Datos Generales (ficha)
 ) -> bytes:
     """Modo Superposición: fusiona el PDF generado por Dirac sobre la plantilla PDF.
 
@@ -32880,7 +33073,7 @@ def _overlay_pdf_on_template(
         if i == 0:
             # Portada del reporte → fondo = página 0 del template
             base_idx = 0
-        elif 1 <= i <= _gd_count:
+        elif paginas_antes_gd < i <= paginas_antes_gd + _gd_count:
             # Datos Generales (ex-Mapa) → fondo = página 1 del template
             base_idx = 1 if tpl_count >= 2 else 0
         elif i in _area_cover_set:
@@ -35047,8 +35240,9 @@ async def preview_custom_module(pid: str, body: dict, user: dict = Depends(requi
 #       — ej. Cumplimientos vs. Incumplimientos en Impacto Ambiental.
 # === FICHA DEL PROYECTO Y RESUMEN DEL PERIODO (formato Innova) ================
 # Dos secciones genéricas de los informes diario / semanal / mensual (bloques
-# `table` y `list`, que ya pintan los tres motores):
-#  · ficha_proyecto: calculada de los datos del proyecto (`datos_contrato` + base).
+# `table` y `list`):
+#  · ficha del proyecto: calculada de los datos del proyecto (`datos_contrato` + base);
+#    sale siempre, después de la portada (`_ficha_proyecto_seccion`).
 #  · resumen_periodo: avance físico / financiero, desviación, semáforo y mensajes
 #    clave. Se captura por informe (`resumenes_periodo`); `fuente` queda lista para
 #    cuando el avance llegue de otro sistema ("externa") sin cambiar el informe.
@@ -35087,6 +35281,16 @@ def _ficha_proyecto_filas(proj: dict) -> List[List[str]]:
         ("MONTO DE OBRA SUPERVISADA", _dc_valor(dc, "monto", ("obra",))),
     ]
     return [[k, v] for k, v in filas if v]
+
+
+def _ficha_proyecto_seccion(proj: dict) -> Optional[dict]:
+    """Sección "FICHA DEL PROYECTO" de los informes, o None si el proyecto no tiene datos."""
+    filas = _ficha_proyecto_filas(proj)
+    if not filas:
+        return None
+    return {"titulo": "FICHA DEL PROYECTO", "blocks": [{
+        "type": "table", "heading": None, "headers": ["CONCEPTO", "DATO"], "rows": filas,
+        "col_widths": [0.35, 0.65], "empty_text": ""}]}
 
 
 def _fmt_pct(v: Optional[float]) -> str:
@@ -37125,8 +37329,8 @@ async def _gather_modulos_export_data(
     modulos = _sanitize_modulos(proj.get("modulos"))
     activos = modulos.get(categoria, {})
     out: dict = {
-        # Primeras: la ficha y el resumen abren el informe (el orden de las claves es el de impresión).
-        "ficha_proyecto": None, "resumen_periodo": None,
+        # Primera: el resumen abre la sección de módulos (el orden de las claves es el de impresión).
+        "resumen_periodo": None,
         "forestal": None, "seguridad": None, "riesgos": None, "estudios": None, "ambiental": None,
         "tabla_resumen": None, "fotos_lidar": None, "tapial": None,
         "pruebas_calidad": None, "control_calidad": None,
@@ -37145,13 +37349,6 @@ async def _gather_modulos_export_data(
         {"created_at": {"$gte": start_dt, "$lte": end_dt}},
         {"updated_at": {"$gte": start_dt, "$lte": end_dt}},
     ]}
-
-    if activos.get("ficha_proyecto"):
-        filas_ficha = _ficha_proyecto_filas(proj)
-        if filas_ficha:
-            out["ficha_proyecto"] = {"titulo": "FICHA DEL PROYECTO", "blocks": [{
-                "type": "table", "heading": None, "headers": ["CONCEPTO", "DATO"], "rows": filas_ficha,
-                "col_widths": [0.35, 0.65], "empty_text": ""}]}
 
     if activos.get("resumen_periodo"):
         resumen = await _resumen_del_periodo(pid, categoria, start_dt, end_dt)
@@ -37855,6 +38052,22 @@ async def export_reports_docx(
 
         # Un solo reporte por página → salto de página tras portada.
         doc.add_page_break()
+
+        # ---- Página FICHA DEL PROYECTO (siempre, después de la portada) --
+        _filas_ficha = _ficha_proyecto_filas(proj)
+        if _filas_ficha:
+            _fr = doc.add_paragraph().add_run("FICHA DEL PROYECTO")
+            _fr.bold = True
+            _fr.font.size = Pt(15)
+            _fr.font.color.rgb = BRAND_RGB
+            _ft = doc.add_table(rows=1 + len(_filas_ficha), cols=2)
+            _ft.style = "Table Grid"
+            for _ri, _fila in enumerate([["CONCEPTO", "DATO"]] + _filas_ficha):
+                for _j, _txt in enumerate(_fila):
+                    _r = _ft.rows[_ri].cells[_j].paragraphs[0].add_run(_txt)
+                    _r.bold = _ri == 0 or _j == 0
+                    _r.font.size = Pt(10)
+            doc.add_page_break()
 
         # ---- Página DATOS DE CONTRATO (OBRA / SUPERVISIÓN) -------------
         _contrato_blq = _contrato_bloques(proj)
@@ -41027,66 +41240,83 @@ async def export_reports_pptx(
             margin = Cm(1.5)
             gap = Cm(1.6)
             col_w = int((SW - 2 * margin - gap * (len(bloques) - 1)) / len(bloques))
+            from pptx.enum.text import MSO_ANCHOR
+
+            GRIS = (0xD9, 0xD9, 0xD9)
+            row_h = Cm(0.95)
+            pad = Cm(0.2)
+            sangria = Cm(0.5)
+            y_texto = TOP_MARGIN + Cm(1.3)
+            # Las dos tablas empiezan a la misma altura: bajo el texto más largo de las columnas.
+            alto_linea = Pt(f_body * 1.2)
+            alto_texto = max(
+                sum(_pptx_texto_lineas(f"{lbl} {val}", col_w - sangria - Cm(0.5), f_body) * alto_linea + Pt(6)
+                    for lbl, val in blq["lineas"])
+                for blq in bloques)
+            alto_tabla = row_h * (1 + max(len(blq["filas"]) for blq in bloques))
+            y_tabla = int(max(y_texto, min(y_texto + alto_texto + Cm(0.5), SH - BOTTOM_MARGIN - alto_tabla)))
+
+            def _icono_contrato(x, y):
+                """Pizarrón con gráfica (ícono del título en el informe de referencia)."""
+                u = Cm(0.1)
+                _wf_rect(sl, x, y, u * 8, int(u * 0.8), fill_rgb=READABLE_BRAND_RGB)
+                _wf_rect(sl, x + int(u * 0.6), y + int(u * 0.8), int(u * 6.8), u * 4,
+                         line_rgb=READABLE_BRAND_RGB, line_pt=1.5)
+                puntos = ((1.7, 3.7), (3.2, 2.5), (4.3, 3.2), (6.3, 1.8))
+                for (x1, y1), (x2, y2) in zip(puntos, puntos[1:]):
+                    ln = sl.shapes.add_connector(1, x + int(u * x1), y + int(u * y1), x + int(u * x2), y + int(u * y2))
+                    ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
+                    ln.line.width = Pt(1.5)
+                for x2 in (2.2, 5.8):
+                    ln = sl.shapes.add_connector(1, x + u * 4, y + int(u * 4.8), x + int(u * x2), y + int(u * 7))
+                    ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
+                    ln.line.width = Pt(1.5)
+
+            def _celda(x, y, w, texto, align, *, encabezado=False, bold=False):
+                _wf_rect(sl, x, y, w, row_h, fill_rgb=BRAND_RGB if encabezado else WF_WHITE_RGB,
+                         line_rgb=GRIS, line_pt=0.5)
+                if texto:
+                    add_text(sl, x + pad, y, w - 2 * pad, row_h, texto, size=f_tbl, bold=bold or encabezado,
+                             color=HEADER_TEXT_RGB if encabezado else WF_TEXT_RGB, align=align, tight=True)
+
             for bi, blq in enumerate(bloques):
                 x = margin + bi * (col_w + gap)
-                y = TOP_MARGIN
-                add_text(sl, x, y, col_w, Cm(1.0), "DATOS DE CONTRATO", size=f_head, bold=True,
-                         color=READABLE_BRAND_RGB)
-                y += Cm(1.3)
-                tb = sl.shapes.add_textbox(x, y, col_w, Cm(6.0))
+                _icono_contrato(x, TOP_MARGIN + Cm(0.08))
+                add_text(sl, x + Cm(1.0), TOP_MARGIN, col_w - Cm(1.0), Cm(1.0), "DATOS DE CONTRATO",
+                         size=f_head, bold=True, color=READABLE_BRAND_RGB)
+                tb = sl.shapes.add_textbox(x, y_texto, col_w, max(Cm(1.0), y_tabla - y_texto))
                 tf = tb.text_frame
                 tf.word_wrap = True
-                lineas = blq["lineas"]
-                for li, (lbl, val) in enumerate(lineas):
+                for li, (lbl, val) in enumerate(blq["lineas"]):
                     par = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
                     par.space_after = Pt(6)
                     par.alignment = PP_ALIGN.JUSTIFY
-                    r0 = par.add_run()
-                    r0.text = "•  "
-                    r0.font.size = Pt(f_body)
-                    r0.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
-                    r1 = par.add_run()
-                    r1.text = lbl + " "
-                    r1.font.size = Pt(f_body)
-                    r1.font.bold = True
-                    r1.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
-                    r2 = par.add_run()
-                    r2.text = val
-                    r2.font.size = Pt(f_body)
-                    r2.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
+                    pPr = par._p.get_or_add_pPr()
+                    pPr.set("marL", str(int(sangria)))
+                    pPr.set("indent", str(-int(sangria)))
+                    _ET.SubElement(pPr, _qn("a:buChar")).set("char", "•")
+                    for texto, negrita in ((lbl + " ", True), (val, False)):
+                        r = par.add_run()
+                        r.text = texto
+                        r.font.size = Pt(f_body)
+                        r.font.bold = negrita
+                        r.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
                 filas = blq["filas"]
                 if filas:
-                    ty = y + Cm(6.6)
-                    row_h = Cm(0.95)
+                    ty = y_tabla
                     lw = int(col_w * 0.42)
                     vw = int((col_w - lw) / 2)
-                    _wf_rect(sl, x, ty, lw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                    _wf_rect(sl, x + lw, ty, vw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                    _wf_rect(sl, x + lw + vw, ty, vw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                    add_text(sl, x + lw, ty, vw, row_h, "Inicio", size=f_tbl, bold=True,
-                             color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER)
-                    add_text(sl, x + lw + vw, ty, vw, row_h, "Fin", size=f_tbl, bold=True,
-                             color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER)
+                    _celda(x, ty, lw, "", PP_ALIGN.LEFT, encabezado=True)
+                    _celda(x + lw, ty, vw, "Inicio", PP_ALIGN.CENTER, encabezado=True)
+                    _celda(x + lw + vw, ty, vw, "Fin", PP_ALIGN.CENTER, encabezado=True)
                     ty += row_h
                     for lbl, v1, v2, unida in filas:
-                        _wf_rect(sl, x, ty, lw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                        add_text(sl, x, ty, lw, row_h, lbl, size=f_tbl, bold=True,
-                                 color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER)
+                        _celda(x, ty, lw, lbl, PP_ALIGN.LEFT, encabezado=True)
                         if unida:
-                            _wf_rect(sl, x + lw, ty, vw * 2, row_h, fill_rgb=WF_WHITE_RGB,
-                                     line_rgb=BRAND_RGB, line_pt=0.5)
-                            add_text(sl, x + lw, ty, vw * 2, row_h, v1, size=f_tbl,
-                                     bold=(lbl == "Monto con IVA"),
-                                     color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
+                            _celda(x + lw, ty, vw * 2, v1, PP_ALIGN.RIGHT, bold=lbl == "Monto con IVA")
                         else:
-                            _wf_rect(sl, x + lw, ty, vw, row_h, fill_rgb=WF_WHITE_RGB,
-                                     line_rgb=BRAND_RGB, line_pt=0.5)
-                            _wf_rect(sl, x + lw + vw, ty, vw, row_h, fill_rgb=WF_WHITE_RGB,
-                                     line_rgb=BRAND_RGB, line_pt=0.5)
-                            add_text(sl, x + lw, ty, vw, row_h, v1, size=f_tbl,
-                                     color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
-                            add_text(sl, x + lw + vw, ty, vw, row_h, v2, size=f_tbl,
-                                     color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
+                            _celda(x + lw, ty, vw, v1, PP_ALIGN.CENTER)
+                            _celda(x + lw + vw, ty, vw, v2, PP_ALIGN.CENTER)
                         ty += row_h
             if len(bloques) > 1:
                 # Línea vertical que separa OBRA de SUPERVISIÓN, como en el informe de referencia.
@@ -41179,6 +41409,11 @@ async def export_reports_pptx(
                 pass
 
         _gd_names_p: List[str] = _gd_names_aligned(proj.get("general_data_names"), len(_gd_images_p))
+        # Ficha del proyecto: siempre, después de la portada y antes de Datos Generales.
+        _ficha = _ficha_proyecto_seccion(proj)
+        if _ficha:
+            _indice_mark("mod:ficha_proyecto", _ficha["titulo"])
+            _emit_modulos_closing_slides({"ficha_proyecto": _ficha})
         if _gd_images_p:
             for _gd_i, _b64 in enumerate(_gd_images_p):
                 _indice_mark(

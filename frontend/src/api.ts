@@ -3850,6 +3850,8 @@ export const api = {
   // Edición completa del reporte por su autor (hasta 8 h después de capturarlo).
   // Sin cola offline: editar exige conexión para no pisar la versión del servidor.
   updateReport: (rid: string, body: any) => request<Report>('PUT', `/reports/${rid}`, body),
+  // Envíos de un reporte a los módulos (Seguridad, Calidad, Ambiental).
+  getReportEnvios: (rid: string) => request<any[]>('GET', `/reports/${rid}/envios`),
   updateReportCaptions: (rid: string, photo_captions: string[]) =>
     request<Report>('PATCH', `/reports/${rid}/captions`, { photo_captions }),
   // `severidad` es una lista: el reporte puede pertenecer a varios informes

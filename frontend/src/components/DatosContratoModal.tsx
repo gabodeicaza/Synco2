@@ -109,7 +109,7 @@ export function DatosContratoModal({
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>Datos de contrato</Text>
               <Text style={styles.subtitle}>
-                Alimentan la diapositiva "Datos de contrato" del informe PowerPoint. En blanco, la obra usa los datos base del proyecto.
+                Alimentan la Ficha del proyecto y la hoja "Datos de contrato" de los informes diario, semanal y mensual. En blanco, la obra usa los datos base del proyecto.
                 {desdeDirac ? ' SUPERVISIÓN se llenó con los datos del contrato en Dirac.' : ''}
               </Text>
             </View>
