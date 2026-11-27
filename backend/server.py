@@ -19687,10 +19687,12 @@ def _ft_nombre_reportado(desc: str, catalogo: dict) -> str:
     return base if _ft_key(base) in catalogo else _ft_limpia_nombre(base)
 
 
-async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
+async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = None) -> dict:
     """{"personal": {puesto: {dia: cantidad}}, "maquinaria": {...}} del mes (días CDMX).
     Incluye TODO el catálogo base + todo lo que el proyecto haya reportado alguna vez
-    (los que no tuvieron reporte en el mes salen con 0)."""
+    (los que no tuvieron reporte en el mes salen con 0).
+    Si se pasa `origen`, se llena con {(equipo, dia): {reporte_id: (cantidad, node_id, autor)}}
+    para señalar posibles conteos dobles."""
     ini = datetime(y, m, 1, tzinfo=MX_TZ)
     fin = datetime(y + (m == 12), (m % 12) + 1, 1, tzinfo=MX_TZ)
     nombres: dict = {"personal": {}, "maquinaria": {}}  # clave -> nombre a mostrar
@@ -19724,7 +19726,8 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
             nombres[d["categoria"]].setdefault(_ft_key(d["nombre"]), d["nombre"])
     out: dict = {cat: {n: {} for n in d.values()} for cat, d in nombres.items()}
     cur = db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lt": fin}},
-                          {"created_at": 1, "personnel": 1, "equipment": 1})
+                          {"created_at": 1, "personnel": 1, "equipment": 1,
+                           "id": 1, "node_id": 1, "captured_by_name": 1})
     async for r in cur:
         c = r.get("created_at")
         if not isinstance(c, datetime):
@@ -19740,6 +19743,11 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
                 if fila is None:  # fuera de la lista única de maquinaria
                     continue
                 fila[dia] = fila.get(dia, 0) + qty
+                if origen is not None and cat == "maquinaria" and qty > 0:
+                    equipo = nombres[cat].get(_ft_key(desc), desc)
+                    por_reporte = origen.setdefault((equipo, dia), {})
+                    previo = por_reporte.get(r.get("id"), (0,))[0]
+                    por_reporte[r.get("id")] = (previo + qty, r.get("node_id"), r.get("captured_by_name"))
     # Lo importado desde Excel del mes manda sobre lo derivado de los reportes, solo en los
     # días que el archivo trae (no se suma, para no contar doble).
     mes_txt = f"{y:04d}-{m:02d}"
@@ -19751,7 +19759,22 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int) -> dict:
             continue
         for dia, qty in (d.get("dias") or {}).items():
             fila[int(dia)] = qty
+            if origen is not None and d["categoria"] == "maquinaria":  # ya no es una suma de reportes
+                origen.pop((nombres["maquinaria"].get(_ft_key(d["nombre"]), d["nombre"]), int(dia)), None)
     return out
+
+
+def _ft_posibles_dobles(origen: dict, ubicaciones: dict) -> dict:
+    """{(equipo, dia): detalle} de las celdas cuya cantidad se sumó de 2 o más reportes del mismo
+    día: puede ser la misma unidad reportada en otro frente. Solo avisa; no cambia el total."""
+    avisos = {}
+    for clave, por_reporte in origen.items():
+        if len(por_reporte) < 2:
+            continue
+        lineas = [f"{qty} en {ubicaciones.get(nodo) or 'sin ubicación'} ({autor or 'sin nombre'})"
+                  for qty, nodo, autor in por_reporte.values()]
+        avisos[clave] = "Posible conteo doble. Sumado de:\n" + "\n".join(sorted(lineas))
+    return avisos
 
 
 async def _ft_materiales_completos(pid: str, mes: str) -> list:
@@ -20158,20 +20181,25 @@ _FT_PLANTILLA_B64 = (
 )
 
 
-def _ft_xlsx(y: int, m: int, matriz: dict, materiales: list) -> bytes:
+def _ft_xlsx(y: int, m: int, matriz: dict, materiales: list, dobles: Optional[dict] = None) -> bytes:
     """Llena la plantilla `_FT_PLANTILLA_B64` (copia sin datos del
     A4.1 de referencia) para que el formato —tema, anchos, bordes, fuentes, zoom—
     sea idéntico. Las filas se reescriben copiando el estilo de una fila prototipo."""
     import base64 as _b64
     from copy import copy
     import openpyxl as _opx
+    from openpyxl.comments import Comment
+    from openpyxl.formatting.formatting import ConditionalFormattingList
+    from openpyxl.styles import PatternFill
 
     wb = _opx.load_workbook(io.BytesIO(_b64.b64decode(_FT_PLANTILLA_B64)))
     ndias = calendar.monthrange(y, m)[1]
     letras = "LMMJVSD"
 
-    def hoja_programa(titulo: str, fila_enc: int, fila_proto: int, filas: dict):
+    def hoja_programa(titulo: str, fila_enc: int, fila_proto: int, filas: dict, avisos: dict):
         ws = wb[titulo]
+        # La plantilla trae un formato condicional rojo en filas fijas que no significa nada.
+        ws.conditional_formatting = ConditionalFormattingList()
         ini = fila_enc + 2  # primera fila de datos
         proto = {c: copy(ws.cell(fila_proto, c)._style) for c in range(1, 38)}
         # Domingo en blanco (como la plantilla) salvo que haya datos ese día.
@@ -20192,11 +20220,20 @@ def _ft_xlsx(y: int, m: int, matriz: dict, materiales: list) -> bytes:
             for d in range(1, ndias + 1):
                 if date(y, m, d).weekday() == 6 and d not in hay:
                     continue
-                ws.cell(r, 4 + d).value = filas[puesto].get(d, 0)
+                celda = ws.cell(r, 4 + d)
+                celda.value = filas[puesto].get(d, 0)
+                if (puesto, d) in avisos:
+                    celda.fill = PatternFill("solid", fgColor="FFFFC7CE")
+                    fuente = copy(celda.font)
+                    fuente.color = "FF9C0006"
+                    celda.font = fuente
+                    celda.comment = Comment(avisos[(puesto, d)], "SynCo", width=320, height=140)
             ws.cell(r, 37).value = f"=SUM(E{r}:AI{r})"
 
-    hoja_programa("tabla maquinaria", 3, 6, matriz["maquinaria"])
-    hoja_programa("tabla PERSONAL", 5, 8, matriz["personal"])
+    hoja_programa("tabla maquinaria", 3, 6, matriz["maquinaria"], dobles or {})
+    hoja_programa("tabla PERSONAL", 5, 8, matriz["personal"], {})
+    if dobles:
+        wb["tabla maquinaria"]["D1"] = "En rojo: posible conteo doble (sumado de 2 o más reportes del mismo día)"
 
     wm = wb["tabla material"]
     proto_h = {c: copy(wm.cell(3, c)._style) for c in range(4, 9)}
@@ -20326,9 +20363,12 @@ async def ft_export_xlsx(pid: str, mes: str,
     """Excel mensual de Fuerza de Trabajo: personal + maquinaria (de los reportes) + materiales (hub)."""
     await ensure_project_access(user, pid)
     y, m, _ = _ft_parse_mes(mes)
-    matriz = await _ft_matriz_mensual(pid, y, m)
+    origen: dict = {}
+    matriz = await _ft_matriz_mensual(pid, y, m, origen)
     materiales = await _ft_materiales_completos(pid, mes)
-    data = _ft_xlsx(y, m, matriz, materiales)
+    ubicaciones = {n["id"]: n.get("name") or ""
+                   async for n in db.location_nodes.find({"project_id": pid}, {"id": 1, "name": 1})}
+    data = _ft_xlsx(y, m, matriz, materiales, _ft_posibles_dobles(origen, ubicaciones))
     return StreamingResponse(
         io.BytesIO(data),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
