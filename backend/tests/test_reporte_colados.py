@@ -94,3 +94,21 @@ def test_modulo_apagado_avisa_y_guarda_el_reporte():
         assert "no está activado" in res["envios"][0]["motivo"]
         assert await db.reports.count_documents({}) == 1
     _correr(prueba, modulos={})
+
+
+def test_script_pasa_los_reportes_de_hoy_una_sola_vez():
+    import pasar_colados
+
+    async def prueba(db):
+        for datos in (OLLA_1, OLLA_2):
+            await server.create_report(_cuerpo(datos), USER)
+        # Como si se hubieran enviado antes de que existiera el paso automático.
+        await db.trazabilidad_concreto.delete_many({})
+        await db.report_colados.delete_many({})
+        previa = await pasar_colados.pasar(None, aplicar=False)
+        assert previa[-1].endswith("13.5 m³") and await db.trazabilidad_concreto.count_documents({}) == 0
+        await pasar_colados.pasar(None, aplicar=True)
+        again = await pasar_colados.pasar(None, aplicar=True)
+        assert again[-1] == "Pasaron: 0 m³"
+        assert (await db.trazabilidad_concreto.find_one({}))["vol_total"] == "13.5"
+    _correr(prueba)
