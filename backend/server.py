@@ -379,7 +379,7 @@ def _contrato_bloques(proj: dict) -> list:
             continue
         lineas = []
         if d.get("objeto"):
-            lineas.append((etq + ":", f"\u201c{d['objeto']}\u201d."))
+            lineas.append((etq + ":", f"\u201c{d['objeto'].upper()}\u201d."))
         if d.get("empresa"):
             lineas.append(("EMPRESA:", d["empresa"].upper()))
         if d.get("contrato"):
@@ -3594,7 +3594,8 @@ _DIRAC_IVA_TASA = Decimal("0.16")
 def _dirac_supervision_dc(c: dict, proj: Optional[dict] = None) -> dict:
     """Campos del bloque SUPERVISIÓN de `datos_contrato` a partir del contrato de Dirac, con el
     mismo formato de la diapositiva "DATOS DE CONTRATO": objeto, empresa, contrato, ubicación,
-    periodo, Monto, IVA (16%), Monto con IVA y Anticipo. Lo que Dirac no trae (ubicación, % de
+    periodo, Monto, IVA (16%), Monto con IVA y Anticipo. El objeto y la empresa capturados a mano
+    mandan (Dirac trae el nombre corto, no el texto legal del contrato). Lo que Dirac no trae (ubicación, % de
     anticipo) se toma de lo capturado a mano en Datos de contrato > Supervisión (o, para la
     ubicación, de la obra: es la misma línea). Lo capturado a mano que Dirac no maneja
     (superintendente, servicio, residente...) se conserva."""
@@ -3602,8 +3603,8 @@ def _dirac_supervision_dc(c: dict, proj: Optional[dict] = None) -> dict:
     manual = dict(dc_prev.get("supervision") or {})
     obra = dc_prev.get("obra") or {}
     sup = {k: v for k, v in manual.items() if k in _DATOS_CONTRATO_SOLO_FICHA}
-    sup["objeto"] = str(c.get("obra") or manual.get("objeto") or "")
-    sup["empresa"] = str(c.get("contratista") or manual.get("empresa") or "")
+    sup["objeto"] = str(manual.get("objeto") or c.get("obra") or "")
+    sup["empresa"] = str(manual.get("empresa") or c.get("contratista") or "")
     sup["contrato"] = str(c.get("id_contrato") or manual.get("contrato") or "")
     ubic = c.get("ubicacion") or c.get("lugar") or manual.get("ubicacion") or obra.get("ubicacion")
     if ubic:
@@ -41016,66 +41017,83 @@ async def export_reports_pptx(
             margin = Cm(1.5)
             gap = Cm(1.6)
             col_w = int((SW - 2 * margin - gap * (len(bloques) - 1)) / len(bloques))
+            from pptx.enum.text import MSO_ANCHOR
+
+            GRIS = (0xD9, 0xD9, 0xD9)
+            row_h = Cm(0.95)
+            pad = Cm(0.2)
+            sangria = Cm(0.5)
+            y_texto = TOP_MARGIN + Cm(1.3)
+            # Las dos tablas empiezan a la misma altura: bajo el texto más largo de las columnas.
+            alto_linea = Pt(f_body * 1.2)
+            alto_texto = max(
+                sum(_pptx_texto_lineas(f"{lbl} {val}", col_w - sangria - Cm(0.5), f_body) * alto_linea + Pt(6)
+                    for lbl, val in blq["lineas"])
+                for blq in bloques)
+            alto_tabla = row_h * (1 + max(len(blq["filas"]) for blq in bloques))
+            y_tabla = int(max(y_texto, min(y_texto + alto_texto + Cm(0.5), SH - BOTTOM_MARGIN - alto_tabla)))
+
+            def _icono_contrato(x, y):
+                """Pizarrón con gráfica (ícono del título en el informe de referencia)."""
+                u = Cm(0.1)
+                _wf_rect(sl, x, y, u * 8, int(u * 0.8), fill_rgb=READABLE_BRAND_RGB)
+                _wf_rect(sl, x + int(u * 0.6), y + int(u * 0.8), int(u * 6.8), u * 4,
+                         line_rgb=READABLE_BRAND_RGB, line_pt=1.5)
+                puntos = ((1.7, 3.7), (3.2, 2.5), (4.3, 3.2), (6.3, 1.8))
+                for (x1, y1), (x2, y2) in zip(puntos, puntos[1:]):
+                    ln = sl.shapes.add_connector(1, x + int(u * x1), y + int(u * y1), x + int(u * x2), y + int(u * y2))
+                    ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
+                    ln.line.width = Pt(1.5)
+                for x2 in (2.2, 5.8):
+                    ln = sl.shapes.add_connector(1, x + u * 4, y + int(u * 4.8), x + int(u * x2), y + int(u * 7))
+                    ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
+                    ln.line.width = Pt(1.5)
+
+            def _celda(x, y, w, texto, align, *, encabezado=False, bold=False):
+                _wf_rect(sl, x, y, w, row_h, fill_rgb=BRAND_RGB if encabezado else WF_WHITE_RGB,
+                         line_rgb=GRIS, line_pt=0.5)
+                if texto:
+                    add_text(sl, x + pad, y, w - 2 * pad, row_h, texto, size=f_tbl, bold=bold or encabezado,
+                             color=HEADER_TEXT_RGB if encabezado else WF_TEXT_RGB, align=align, tight=True)
+
             for bi, blq in enumerate(bloques):
                 x = margin + bi * (col_w + gap)
-                y = TOP_MARGIN
-                add_text(sl, x, y, col_w, Cm(1.0), "DATOS DE CONTRATO", size=f_head, bold=True,
-                         color=READABLE_BRAND_RGB)
-                y += Cm(1.3)
-                tb = sl.shapes.add_textbox(x, y, col_w, Cm(6.0))
+                _icono_contrato(x, TOP_MARGIN + Cm(0.08))
+                add_text(sl, x + Cm(1.0), TOP_MARGIN, col_w - Cm(1.0), Cm(1.0), "DATOS DE CONTRATO",
+                         size=f_head, bold=True, color=READABLE_BRAND_RGB)
+                tb = sl.shapes.add_textbox(x, y_texto, col_w, max(Cm(1.0), y_tabla - y_texto))
                 tf = tb.text_frame
                 tf.word_wrap = True
-                lineas = blq["lineas"]
-                for li, (lbl, val) in enumerate(lineas):
+                for li, (lbl, val) in enumerate(blq["lineas"]):
                     par = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
                     par.space_after = Pt(6)
                     par.alignment = PP_ALIGN.JUSTIFY
-                    r0 = par.add_run()
-                    r0.text = "•  "
-                    r0.font.size = Pt(f_body)
-                    r0.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
-                    r1 = par.add_run()
-                    r1.text = lbl + " "
-                    r1.font.size = Pt(f_body)
-                    r1.font.bold = True
-                    r1.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
-                    r2 = par.add_run()
-                    r2.text = val
-                    r2.font.size = Pt(f_body)
-                    r2.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
+                    pPr = par._p.get_or_add_pPr()
+                    pPr.set("marL", str(int(sangria)))
+                    pPr.set("indent", str(-int(sangria)))
+                    _ET.SubElement(pPr, _qn("a:buChar")).set("char", "•")
+                    for texto, negrita in ((lbl + " ", True), (val, False)):
+                        r = par.add_run()
+                        r.text = texto
+                        r.font.size = Pt(f_body)
+                        r.font.bold = negrita
+                        r.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
                 filas = blq["filas"]
                 if filas:
-                    ty = y + Cm(6.6)
-                    row_h = Cm(0.95)
+                    ty = y_tabla
                     lw = int(col_w * 0.42)
                     vw = int((col_w - lw) / 2)
-                    _wf_rect(sl, x, ty, lw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                    _wf_rect(sl, x + lw, ty, vw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                    _wf_rect(sl, x + lw + vw, ty, vw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                    add_text(sl, x + lw, ty, vw, row_h, "Inicio", size=f_tbl, bold=True,
-                             color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER)
-                    add_text(sl, x + lw + vw, ty, vw, row_h, "Fin", size=f_tbl, bold=True,
-                             color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER)
+                    _celda(x, ty, lw, "", PP_ALIGN.LEFT, encabezado=True)
+                    _celda(x + lw, ty, vw, "Inicio", PP_ALIGN.CENTER, encabezado=True)
+                    _celda(x + lw + vw, ty, vw, "Fin", PP_ALIGN.CENTER, encabezado=True)
                     ty += row_h
                     for lbl, v1, v2, unida in filas:
-                        _wf_rect(sl, x, ty, lw, row_h, fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.5)
-                        add_text(sl, x, ty, lw, row_h, lbl, size=f_tbl, bold=True,
-                                 color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER)
+                        _celda(x, ty, lw, lbl, PP_ALIGN.LEFT, encabezado=True)
                         if unida:
-                            _wf_rect(sl, x + lw, ty, vw * 2, row_h, fill_rgb=WF_WHITE_RGB,
-                                     line_rgb=BRAND_RGB, line_pt=0.5)
-                            add_text(sl, x + lw, ty, vw * 2, row_h, v1, size=f_tbl,
-                                     bold=(lbl == "Monto con IVA"),
-                                     color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
+                            _celda(x + lw, ty, vw * 2, v1, PP_ALIGN.RIGHT, bold=lbl == "Monto con IVA")
                         else:
-                            _wf_rect(sl, x + lw, ty, vw, row_h, fill_rgb=WF_WHITE_RGB,
-                                     line_rgb=BRAND_RGB, line_pt=0.5)
-                            _wf_rect(sl, x + lw + vw, ty, vw, row_h, fill_rgb=WF_WHITE_RGB,
-                                     line_rgb=BRAND_RGB, line_pt=0.5)
-                            add_text(sl, x + lw, ty, vw, row_h, v1, size=f_tbl,
-                                     color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
-                            add_text(sl, x + lw + vw, ty, vw, row_h, v2, size=f_tbl,
-                                     color=WF_TEXT_RGB, align=PP_ALIGN.CENTER)
+                            _celda(x + lw, ty, vw, v1, PP_ALIGN.CENTER)
+                            _celda(x + lw + vw, ty, vw, v2, PP_ALIGN.CENTER)
                         ty += row_h
             if len(bloques) > 1:
                 # Línea vertical que separa OBRA de SUPERVISIÓN, como en el informe de referencia.
