@@ -2,6 +2,7 @@
 import ast
 import asyncio
 import calendar
+import difflib
 import io
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -13,8 +14,9 @@ import openpyxl
 SRC = (Path(__file__).resolve().parents[1] / "server.py").read_text(encoding="utf-8")
 FUNCS = {"_ft_norm", "_ft_key", "_ft_limpia_nombre", "_ft_nombre_reportado", "_ft_matriz_mensual",
          "_ft_posibles_dobles", "_ft_xlsx", "_parse_qty_desc", "_ft_parse_mes", "_ft_parse_hoja_xlsx",
-         "_ft_parse_materiales_xlsx", "ft_importar_xlsx"}
-VARS = {"_QTY_DESC_RE", "_FT_CAT_PERSONAL", "_FT_CAT_MAQUINARIA", "_FT_PLANTILLA_B64"}
+         "_ft_parse_materiales_xlsx", "ft_importar_xlsx", "_ft_mapa_alias", "_ft_oficial", "_ft_parecido",
+         "_ft_sugerencias"}
+VARS = {"_FT_PALABRAS_VACIAS", "_QTY_DESC_RE", "_FT_CAT_PERSONAL", "_FT_CAT_MAQUINARIA", "_FT_PLANTILLA_B64"}
 
 
 class Cursor:
@@ -56,7 +58,7 @@ def _cargar(reportes):
 def _cargar_con(db, **extra):
     """Ejecuta solo las funciones de Fuerza de Trabajo de server.py contra una base falsa."""
     nada = lambda *a, **k: None
-    ns = dict(re=re, io=io, calendar=calendar, date=date, datetime=datetime, timezone=timezone,
+    ns = dict(re=re, difflib=difflib, io=io, calendar=calendar, date=date, datetime=datetime, timezone=timezone,
               Optional=Optional, MX_TZ=timezone(timedelta(hours=-6)), db=db, HTTPException=Exception,
               File=nada, Depends=nada, require_role=nada, UploadFile=object, ROLE_COORD="c", ROLE_SUB="s",
               ensure_project_access=_sin_revisar, _FT_CAT_MATERIAL=[], **extra)

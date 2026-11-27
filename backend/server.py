@@ -22,6 +22,7 @@ import hashlib
 import smtplib
 import asyncio
 import calendar
+import difflib
 import unicodedata
 from pathlib import Path
 from datetime import datetime, timezone, timedelta, date
@@ -8687,6 +8688,7 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
             return sorted([f for f in filas if f[1] > 0], key=lambda f: (-f[1], f[0].lower()))
 
         equipo = del_dia("maquinaria")
+        alias = _ft_mapa_alias((project or {}).get("equipo_alias"))
         # La matriz mensual solo deja el equipo que coincide con la lista de la pantalla Equipo; lo
         # reportado hoy con otro nombre se perdía y el PDF decía "sin equipo". Se suma lo que falte.
         conocidos = {_ft_key(n) for n, _q in equipo}
@@ -8694,7 +8696,8 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
         async for r in db.reports.find({"project_id": pid, "created_at": {"$gte": ini, "$lte": fin}}, {"equipment": 1}):
             for s in (r.get("equipment") or []):
                 qty, desc = _parse_qty_desc(s)
-                desc = _ft_nombre_reportado(desc, {_ft_key(n): n for n in matriz.get("maquinaria", {})})
+                desc = _ft_oficial(_ft_nombre_reportado(
+                    desc, {**{_ft_key(n): n for n in matriz.get("maquinaria", {})}, **alias}), alias)
                 if desc and qty > 0 and _ft_key(desc) not in conocidos:
                     crudo[desc] = crudo.get(desc, 0) + qty
         if crudo:
@@ -19724,6 +19727,131 @@ def _ft_nombre_reportado(desc: str, catalogo: dict) -> str:
     return base if _ft_key(base) in catalogo else _ft_limpia_nombre(base)
 
 
+# --- Equivalencias de equipo: distintos nombres que el Coordinador confirmó como el mismo equipo ---
+_FT_PALABRAS_VACIAS = {"de", "del", "para", "con", "marca", "mod", "modelo", "serie", "phase", "inactivo",
+                       "activo", "placa", "placas"}
+
+
+def _ft_mapa_alias(equivalencias: Optional[list]) -> dict:
+    """{clave del nombre alterno: nombre oficial}, siguiendo cadenas (A -> B -> C)."""
+    directo = {_ft_key(e["alias"]): e["oficial"] for e in (equivalencias or []) if e.get("alias") and e.get("oficial")}
+    mapa = {}
+    for clave, oficial in directo.items():
+        vistos = {clave}
+        while _ft_key(oficial) in directo and _ft_key(oficial) not in vistos:
+            vistos.add(_ft_key(oficial))
+            oficial = directo[_ft_key(oficial)]
+        if _ft_key(oficial) != clave:
+            mapa[clave] = oficial
+    return mapa
+
+
+def _ft_oficial(nombre: str, mapa: dict) -> str:
+    return mapa.get(_ft_key(nombre), nombre)
+
+
+def _ft_parecido(a: str, b: str) -> float:
+    """Qué tanto parecen el mismo equipo (0 a 1). Solo sirve para SUGERIR; nunca une nada solo."""
+    def firma(nombre: str) -> tuple:
+        k = _ft_key(nombre)
+        economicos = {m.group(1): m.group(2) for m in re.finditer(r"\b(pp|re|ex|ch|vb|rm)[\s\-.]*(\d{2,4})\b", k)}
+        partes = [t for t in re.findall(r"[a-z]+|\d+", k) if t not in _FT_PALABRAS_VACIAS]
+        return partes, economicos, {t for t in partes if t.isdigit()}
+
+    def razon(x: str, y: str) -> float:
+        return difflib.SequenceMatcher(None, x, y).ratio()
+
+    ta, ea, na = firma(a)
+    tb, eb, nb = firma(b)
+    if not ta or not tb:
+        return 0.0
+    # Número económico o de modelo distinto = máquinas distintas (PP-105 vs PP-108, Long Year 34 vs 38).
+    if any(ea[x] != eb[x] for x in ea.keys() & eb.keys()) or (na and nb and not (na & nb)):
+        return 0.0
+    if not (ta[0] in tb[0] or tb[0] in ta[0] or razon(ta[0], tb[0]) >= 0.75):  # cortadora vs dobladora
+        return 0.0
+    comunes = sum(1 for x in set(ta) if any(x == y or (len(x) > 4 and razon(x, y) >= 0.85) for y in tb))
+    return (razon("".join(ta), "".join(tb)) + comunes / min(len(set(ta)), len(set(tb)))) / 2
+
+
+def _ft_sugerencias(nombres: list, distintos: Optional[list], umbral: float = 0.78) -> list:
+    descartados = {frozenset(_ft_key(x) for x in par) for par in (distintos or [])}
+    pares = []
+    for i, a in enumerate(nombres):
+        for b in nombres[i + 1:]:
+            if frozenset((_ft_key(a), _ft_key(b))) in descartados:
+                continue
+            puntos = _ft_parecido(a, b)
+            if puntos >= umbral:
+                pares.append((puntos, a, b))
+    pares.sort(key=lambda x: (-x[0], x[1].lower()))
+    return [{"a": a, "b": b} for _, a, b in pares[:100]]
+
+
+class EquivalenciaEquipoIn(BaseModel):
+    alias: str = Field(min_length=1, max_length=200)
+    oficial: str = Field(min_length=1, max_length=200)
+
+
+class EquivalenciasEquipoIn(BaseModel):
+    equivalencias: List[EquivalenciaEquipoIn] = Field(default_factory=list, max_length=500)
+    distintos: List[List[str]] = Field(default_factory=list, max_length=2000)
+
+
+async def _ft_equivalencias_estado(pid: str) -> dict:
+    proy = await db.projects.find_one(
+        {"id": pid}, {"categorias_equipo": 1, "equipo_alias": 1, "equipo_distintos": 1}) or {}
+    mapa = _ft_mapa_alias(proy.get("equipo_alias"))
+    nombres: dict = {}  # clave -> nombre; ya unificados
+
+    def agrega(texto: str):
+        nombre = _ft_norm(re.split(r"::| · ", texto or "")[0])
+        nombre = _ft_oficial(nombre, mapa)
+        if nombre and not _ft_key(nombre).startswith("programa de"):
+            nombres.setdefault(_ft_key(nombre), nombre)
+
+    for it in proy.get("categorias_equipo") or []:
+        agrega(str(it))
+    async for d in db.fuerza_trabajo_manual.find({"project_id": pid, "categoria": "maquinaria"}, {"nombre": 1}):
+        agrega(d.get("nombre"))
+    async for r in db.reports.find({"project_id": pid}, {"equipment": 1}).limit(20000):
+        for s in r.get("equipment") or []:
+            agrega(_parse_qty_desc(s)[1])
+    lista = sorted(nombres.values(), key=str.lower)
+    return {
+        "equivalencias": proy.get("equipo_alias") or [],
+        "distintos": proy.get("equipo_distintos") or [],
+        "nombres": lista,
+        "sugerencias": await asyncio.to_thread(_ft_sugerencias, lista, proy.get("equipo_distintos")),
+    }
+
+
+@api.get("/projects/{pid}/equipo/equivalencias")
+async def ft_get_equivalencias(pid: str, user: dict = Depends(require_role(ROLE_COORD))):
+    await ensure_project_access(user, pid)
+    return await _ft_equivalencias_estado(pid)
+
+
+@api.put("/projects/{pid}/equipo/equivalencias")
+async def ft_set_equivalencias(pid: str, body: EquivalenciasEquipoIn,
+                               user: dict = Depends(require_role(ROLE_COORD))):
+    """Guarda las equivalencias. No reescribe reportes ni la lista de Equipo: se aplican al calcular."""
+    await ensure_project_access(user, pid)
+    unicas: dict = {}
+    for e in body.equivalencias:
+        alias, oficial = _ft_norm(e.alias), _ft_norm(e.oficial)
+        if alias and oficial and _ft_key(alias) != _ft_key(oficial):
+            unicas[_ft_key(alias)] = {"alias": alias, "oficial": oficial}
+    equivalencias = list(unicas.values())
+    mapa = _ft_mapa_alias(equivalencias)
+    if len(mapa) < len(equivalencias) or any(_ft_key(v) in mapa for v in mapa.values()):
+        raise HTTPException(400, "Las equivalencias forman un círculo: separa una antes de unir")
+    distintos = [[_ft_norm(a), _ft_norm(b)] for a, b in (p for p in body.distintos if len(p) == 2)]
+    await db.projects.update_one({"id": pid}, {"$set": {"equipo_alias": equivalencias,
+                                                        "equipo_distintos": distintos}})
+    return await _ft_equivalencias_estado(pid)
+
+
 async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = None) -> dict:
     """{"personal": {puesto: {dia: cantidad}}, "maquinaria": {...}} del mes (días CDMX).
     Incluye TODO el catálogo base + todo lo que el proyecto haya reportado alguna vez
@@ -19735,10 +19863,18 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = 
     nombres: dict = {"personal": {}, "maquinaria": {}}  # clave -> nombre a mostrar
     # Si el proyecto tiene su propia lista de equipo (pantalla Equipo), esa es la ÚNICA lista de
     # maquinaria: ni el catálogo base ni lo reportado con otro nombre crean filas nuevas.
-    proy = await db.projects.find_one({"id": pid}, {"categorias_equipo": 1}) or {}
+    proy = await db.projects.find_one({"id": pid}, {"categorias_equipo": 1, "equipo_alias": 1}) or {}
+    alias = _ft_mapa_alias(proy.get("equipo_alias"))  # solo maquinaria
+
+    def nombre_reportado(texto: str, cat: str) -> str:
+        if cat != "maquinaria":
+            return _ft_nombre_reportado(texto, nombres[cat])
+        return _ft_oficial(_ft_nombre_reportado(texto, {**nombres[cat], **alias}), alias)
+
     lista_equipo: dict = {}
     for it in (proy.get("categorias_equipo") or []):
         nom = _ft_norm(str(it).split(" :: ")[0])  # cada entrada es "nombre :: marca :: modelo :: serie"
+        nom = _ft_oficial(nom, alias)
         if nom and not _ft_key(nom).startswith("programa de"):
             lista_equipo.setdefault(_ft_key(nom), nom)
     solo_lista = bool(lista_equipo)
@@ -19747,6 +19883,8 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = 
             nombres[cat].update(lista_equipo)
             continue
         for n in base:
+            if cat == "maquinaria":
+                n = _ft_oficial(n, alias)
             nombres[cat].setdefault(_ft_key(n), n)
     campos = (("personnel", "personal"), ("equipment", "maquinaria"))
     async for r in db.reports.find({"project_id": pid}, {"personnel": 1, "equipment": 1}).limit(20000):
@@ -19754,10 +19892,12 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = 
             if cat == "maquinaria" and solo_lista:
                 continue
             for s in (r.get(field) or []):
-                desc = _ft_nombre_reportado(_parse_qty_desc(s)[1], nombres[cat])
+                desc = nombre_reportado(_parse_qty_desc(s)[1], cat)
                 if desc:
                     nombres[cat].setdefault(_ft_key(desc), desc)
     manuales = await db.fuerza_trabajo_manual.find({"project_id": pid}, {"_id": 0}).to_list(length=20000)
+    manuales = [{**d, "nombre": _ft_oficial(d["nombre"], alias)}
+                if d.get("categoria") == "maquinaria" and d.get("nombre") else d for d in manuales]
     for d in manuales:  # lo importado desde Excel también forma parte del catálogo (en todos los meses)
         if d.get("categoria") in nombres and d.get("nombre") and not (d["categoria"] == "maquinaria" and solo_lista):
             nombres[d["categoria"]].setdefault(_ft_key(d["nombre"]), d["nombre"])
@@ -19780,7 +19920,7 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = 
         for field, cat in campos:
             for s in (r.get(field) or []):
                 qty, desc = _parse_qty_desc(s)
-                desc = _ft_nombre_reportado(desc, nombres[cat])
+                desc = nombre_reportado(desc, cat)
                 if not desc:
                     continue
                 fila = out[cat].get(nombres[cat].get(_ft_key(desc), desc))
@@ -19794,16 +19934,21 @@ async def _ft_matriz_mensual(pid: str, y: int, m: int, origen: Optional[dict] = 
                     por_reporte[r.get("id")] = (previo + qty, r.get("node_id"), r.get("captured_by_name"))
     # Lo importado desde Excel del mes manda sobre lo derivado de los reportes, solo en los
     # días que el archivo trae (no se suma, para no contar doble).
+    importado: dict = {}  # (categoria, fila, dia) -> cantidad; dos nombres unificados se suman
     for d in manuales:
         if d.get("mes") != mes_txt or d.get("categoria") not in out:
             continue
-        fila = out[d["categoria"]].get(nombres[d["categoria"]].get(_ft_key(d["nombre"]), d["nombre"]))
+        nombre = nombres[d["categoria"]].get(_ft_key(d["nombre"]), d["nombre"])
+        for dia, qty in (d.get("dias") or {}).items():
+            clave = (d["categoria"], nombre, int(dia))
+            importado[clave] = importado.get(clave, 0) + qty
+    for (cat, nombre, dia), qty in importado.items():
+        fila = out[cat].get(nombre)
         if fila is None:
             continue
-        for dia, qty in (d.get("dias") or {}).items():
-            fila[int(dia)] = qty
-            if origen is not None and d["categoria"] == "maquinaria":  # ya no es una suma de reportes
-                origen.pop((nombres["maquinaria"].get(_ft_key(d["nombre"]), d["nombre"]), int(dia)), None)
+        fila[dia] = qty
+        if origen is not None and cat == "maquinaria":  # ya no es una suma de reportes
+            origen.pop((nombre, dia), None)
     return out
 
 
@@ -20413,8 +20558,10 @@ async def ft_importar_xlsx(pid: str, mes: str, solo_validar: bool = False,
         raise HTTPException(400, 'El libro debe tener hojas "tabla PERSONAL", "tabla maquinaria" o "tabla material"')
     datos = {cat: _ft_parse_hoja_xlsx(ws, y, m) for cat, ws in hojas.items() if ws is not None}
     materiales = _ft_parse_materiales_xlsx(hoja_material) if hoja_material is not None else None
-    proy = await db.projects.find_one({"id": pid}, {"categorias_equipo": 1}) or {}
-    lista_equipo = {_ft_key(str(it).split("::")[0]) for it in (proy.get("categorias_equipo") or [])} - {""}
+    proy = await db.projects.find_one({"id": pid}, {"categorias_equipo": 1, "equipo_alias": 1}) or {}
+    alias = _ft_mapa_alias(proy.get("equipo_alias"))
+    lista_equipo = {_ft_key(_ft_oficial(_ft_norm(str(it).split("::")[0]), alias))
+                    for it in (proy.get("categorias_equipo") or [])} - {""}
     ahora = datetime.now(timezone.utc).isoformat()
     resumen: dict = {}
     for cat, filas in datos.items():
@@ -20423,7 +20570,7 @@ async def ft_importar_xlsx(pid: str, mes: str, solo_validar: bool = False,
             "filas": len(filas),
             "con_datos": sum(1 for f in filas.values() if any(f.values())),
             "total": sum(sum(f.values()) for f in filas.values()),
-            "fuera_de_lista": sorted(n for n, f in filas.items() if any(f.values()) and _ft_key(n) not in lista_equipo)
+            "fuera_de_lista": sorted(n for n, f in filas.items() if any(f.values()) and _ft_key(_ft_oficial(n, alias)) not in lista_equipo)
             if cat == "maquinaria" and lista_equipo else [],
             "nuevas_en_catalogo": sorted(n for n in filas if _ft_key(n) not in base),
             "total_por_dia": {str(d): sum(f.get(d, 0) for f in filas.values())

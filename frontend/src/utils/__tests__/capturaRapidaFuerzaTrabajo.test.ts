@@ -16,6 +16,12 @@ describe('catálogos de fuerza de trabajo', () => {
     expect(categoriasEquipo(proyecto, locales)).toEqual(['Retroexcavadora', 'Grúa']);
   });
 
+  it('equipo: los nombres unificados se ofrecen una vez con el oficial', () => {
+    const equivalencias = [{ alias: 'Camión de volteo', oficial: 'Camión volteo' }];
+    expect(categoriasEquipo(['camion de volteo ::  ::  :: ', 'Camión volteo', 'Grúa'], [], equivalencias))
+      .toEqual(['Camión volteo', 'Grúa']);
+  });
+
   it('equipo: sin lista del proyecto usa lo guardado en el teléfono', () => {
     expect(categoriasEquipo([], [{ nombre: 'Grúa ::  ::  :: ' }, 'Compresor'])).toEqual(['Grúa', 'Compresor']);
   });

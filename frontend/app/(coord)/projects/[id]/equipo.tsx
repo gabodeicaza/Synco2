@@ -14,6 +14,7 @@ import { useColaDeEnvios } from '@/src/hooks/useEnvio';
 import { useFormErrors } from '@/src/hooks/useFormErrors';
 import { colors, radius, shadow, spacing } from '@/src/theme';
 import { parseExcel, mapEquipoRows, EquipoRow } from '@/src/utils/excel';
+import { EquivalenciasEquipo } from '@/src/components/EquivalenciasEquipo';
 import { esErrorDeRed } from '@/src/utils/errores';
 import { normalizarNombre } from '@/src/utils/nombres';
 import { showToast } from '@/src/utils/toast';
@@ -268,6 +269,7 @@ export default function EquipmentManagementScreen() {
       />
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <EquivalenciasEquipo projectId={pid} />
         <View style={styles.inputCard}>
           <Text style={styles.label}>{t('equipo.nuevoEquipo')}</Text>
           <FormField

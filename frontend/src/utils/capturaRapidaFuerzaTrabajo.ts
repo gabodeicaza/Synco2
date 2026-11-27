@@ -40,10 +40,28 @@ export function categoriasPersonal(proyecto: string[] | null | undefined, locale
  * Categorías de equipo. El catálogo del proyecto empaqueta "Nombre :: Marca :: Modelo :: Serie": aquí solo importa el nombre.
  * Si el proyecto tiene lista, es la única: lo guardado antes en el teléfono (nombres de listas viejas)
  * no se ofrece, porque el Excel de maquinaria solo cuenta los nombres de la lista vigente.
+ * Los nombres que el Coordinador unificó (`equivalencias`) se ofrecen una sola vez, con el oficial.
  */
-export function categoriasEquipo(proyecto: unknown[] | null | undefined, locales: unknown[] | null | undefined): string[] {
-  const delProyecto = sinRepetidos((proyecto || []).map(nombreDeEquipo));
-  return delProyecto.length > 0 ? delProyecto : sinRepetidos((locales || []).map(nombreDeEquipo));
+export function categoriasEquipo(
+  proyecto: unknown[] | null | undefined,
+  locales: unknown[] | null | undefined,
+  equivalencias?: { alias: string; oficial: string }[] | null,
+): string[] {
+  const directo = new Map((equivalencias || []).map((e) => [normalizarNombre(e.alias), e.oficial]));
+  const oficial = (nombre: string) => {
+    const vistos = new Set<string>();
+    let actual = nombre;
+    let clave = normalizarNombre(actual);
+    while (directo.has(clave) && !vistos.has(clave)) {
+      vistos.add(clave);
+      actual = directo.get(clave)!;
+      clave = normalizarNombre(actual);
+    }
+    return actual;
+  };
+  const limpia = (lista: unknown[]) => sinRepetidos(lista.map(nombreDeEquipo).map(oficial));
+  const delProyecto = limpia(proyecto || []);
+  return delProyecto.length > 0 ? delProyecto : limpia(locales || []);
 }
 
 export interface HojaConRuta {

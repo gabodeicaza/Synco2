@@ -465,7 +465,7 @@ export default function NewReportScreen() {
   }, [project, catalogPersonal]);
 
   const effectiveCatalogEquipo = useMemo(
-    () => categoriasEquipo(project?.categorias_equipo, catalogEquipo),
+    () => categoriasEquipo(project?.categorias_equipo, catalogEquipo, project?.equipo_alias),
     [project, catalogEquipo],
   );
 

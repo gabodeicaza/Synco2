@@ -78,7 +78,7 @@ export function FuerzaTrabajoCapturaRapida({
         if (!vivo) return;
         setConstructora(proyecto?.constructora || '');
         setPersonal(categoriasPersonal(proyecto?.categorias_personal, localesP));
-        setEquipo(categoriasEquipo(proyecto?.categorias_equipo, localesE));
+        setEquipo(categoriasEquipo(proyecto?.categorias_equipo, localesE, proyecto?.equipo_alias));
         setHojas(hojasConRuta((arbol || []) as LocationNodeTree[], user?.scope_node_ids));
       } catch (e: any) {
         if (vivo) setErrorCarga(e?.message || t('formulario.noSePudoGuardar'));

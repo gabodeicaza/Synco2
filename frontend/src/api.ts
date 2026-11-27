@@ -46,6 +46,14 @@ async function _downloadFile(url: string, filenameFallback: string, errorFallbac
 // `request`/`ApiError` sin generar un import circular). Se re-exportan para
 // que auth-context.tsx y coordinators.tsx no necesiten cambiar su import.
 // Asistencia: una fila por persona del proyecto y un registro por "userId|AAAA-MM-DD".
+export interface EquivalenciaEquipo { alias: string; oficial: string }
+export interface EquivalenciasEquipo {
+  equivalencias: EquivalenciaEquipo[];
+  distintos: string[][];
+  nombres: string[];
+  sugerencias: { a: string; b: string }[];
+}
+
 export interface ImportFTHoja { filas: number; con_datos: number; total: number; fuera_de_lista: string[] }
 export interface ImportFTResp {
   mes: string;
@@ -1392,6 +1400,7 @@ export interface Project {
   contratos_list?: string[];
   categorias_personal?: string[];
   categorias_equipo?: string[];
+  equipo_alias?: { alias: string; oficial: string }[];
   minuta_code_prefix?: string | null;
   whatsapp_group_id?: string | null;
   template_pdf?: string | null;
@@ -3225,6 +3234,10 @@ export const api = {
     }
     return data as ImportFTResp;
   },
+  getEquivalenciasEquipo: (pid: string) =>
+    request<EquivalenciasEquipo>('GET', `/projects/${pid}/equipo/equivalencias`),
+  saveEquivalenciasEquipo: (pid: string, body: Pick<EquivalenciasEquipo, 'equivalencias' | 'distintos'>) =>
+    request<EquivalenciasEquipo>('PUT', `/projects/${pid}/equipo/equivalencias`, body),
   listMaterialesFT: (pid: string, mes: string) =>
     request<MaterialFT[]>('GET', `/projects/${pid}/fuerza-trabajo/materiales?mes=${mes}`),
   addMaterialFT: (pid: string, body: MaterialFTInput) =>
