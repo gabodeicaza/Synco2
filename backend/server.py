@@ -240,9 +240,9 @@ MODULOS_KEYS = {
     "avance_obra", "estimaciones", "pendientes_generales", "aspectos_sociales",
     "indicadores_seguridad", "juntas_trabajo", "supervision_ambiental",
     "actividades_particulares", "electromecanica", "capacidades_operadores",
-    # Formato Innova: ficha (sale de los datos del proyecto) y resumen del periodo
-    # (avance, semáforo y mensajes clave que se capturan por informe).
-    "ficha_proyecto", "resumen_periodo",
+    # Formato Innova: resumen del periodo (avance, semáforo y mensajes clave que se
+    # capturan por informe). La Ficha del proyecto no es un módulo: sale siempre.
+    "resumen_periodo",
 }
 MODULOS_DIARIOS = MODULOS_KEYS
 MODULOS_SEMANALES = MODULOS_KEYS
@@ -1920,7 +1920,7 @@ TIPOS_OBRA: dict = {
         "modulos": {
             "seguridad_higiene": _EN_DSM, "gestion_riesgos": _EN_SM, "estado_tiempo": _EN_DSM,
             "tabla_resumen": _EN_SM, "estudios_proyecto": _EN_M,
-            "ficha_proyecto": _EN_DSM, "resumen_periodo": _EN_DSM,
+            "resumen_periodo": _EN_DSM,
         },
         "plantillas": [
             "obra_civil", "calidad_colados", "calidad_acero", "calidad_revision_acero",
@@ -30077,6 +30077,15 @@ async def export_reports_pdf(
         c.showPage()
         page_num += 1
 
+        # --- FICHA DEL PROYECTO (siempre, después de la portada) ----------
+        _ficha_paginas = 0
+        _ficha = _ficha_proyecto_seccion(proj)
+        if _ficha:
+            _ficha_desde = page_num
+            _indice_mark("mod:ficha_proyecto", _ficha["titulo"])
+            _draw_modulos_closing_pages({"ficha_proyecto": _ficha})
+            _ficha_paginas = page_num - _ficha_desde
+
         # --- SECCIÓN "ACTIVIDADES POR ÁREA" (justo después de Datos Generales) ---
         # Tabla de 2 columnas (Ubicación / Actividad) por cada Área del
         # proyecto, sourced del hub de Actividades Generales (misma fuente
@@ -32737,12 +32746,13 @@ async def export_reports_pdf(
             page_num += 1
 
         c.save()
-        return buf.getvalue(), section_page_indices, area_page_indices, _gd_page_count, _indice_marks
+        return buf.getvalue(), section_page_indices, area_page_indices, _gd_page_count, _indice_marks, _ficha_paginas
 
     # Render bloqueante en thread aparte → libera event loop
     indice_periodo = _indice_periodo_key(period_type, period)
     indice_cfg = await _indice_load_config(pid, indice_periodo)
-    pdf_bytes, section_page_indices, area_page_indices, gd_page_count, indice_marks = await asyncio.to_thread(_build_pdf_blocking)
+    pdf_bytes, section_page_indices, area_page_indices, gd_page_count, indice_marks, ficha_paginas = (
+        await asyncio.to_thread(_build_pdf_blocking))
 
     # ── Fusión con plantilla PDF institucional (si existe) ────────────────
     # Modo Superposición:
@@ -32758,7 +32768,7 @@ async def export_reports_pdf(
         try:
             pdf_bytes = await asyncio.to_thread(
                 _overlay_pdf_on_template, pdf_bytes, tpl_pdf,
-                section_page_indices, area_page_indices, gd_page_count,
+                section_page_indices, area_page_indices, gd_page_count, ficha_paginas,
             )
         except Exception as e:
             log.warning("template pdf merge failed: %s", e)
@@ -32798,6 +32808,7 @@ def _overlay_pdf_on_template(
     section_page_indices: Optional[List[int]] = None,  # deprecated (no-op)
     cover_bg_page_indices: Optional[List[int]] = None,  # portadillas de Área
     general_data_page_count: int = 1,  # nº de páginas de Datos Generales
+    paginas_antes_gd: int = 0,  # páginas entre la portada y Datos Generales (ficha)
 ) -> bytes:
     """Modo Superposición: fusiona el PDF generado por Dirac sobre la plantilla PDF.
 
@@ -32838,7 +32849,7 @@ def _overlay_pdf_on_template(
         if i == 0:
             # Portada del reporte → fondo = página 0 del template
             base_idx = 0
-        elif 1 <= i <= _gd_count:
+        elif paginas_antes_gd < i <= paginas_antes_gd + _gd_count:
             # Datos Generales (ex-Mapa) → fondo = página 1 del template
             base_idx = 1 if tpl_count >= 2 else 0
         elif i in _area_cover_set:
@@ -35005,8 +35016,9 @@ async def preview_custom_module(pid: str, body: dict, user: dict = Depends(requi
 #       — ej. Cumplimientos vs. Incumplimientos en Impacto Ambiental.
 # === FICHA DEL PROYECTO Y RESUMEN DEL PERIODO (formato Innova) ================
 # Dos secciones genéricas de los informes diario / semanal / mensual (bloques
-# `table` y `list`, que ya pintan los tres motores):
-#  · ficha_proyecto: calculada de los datos del proyecto (`datos_contrato` + base).
+# `table` y `list`):
+#  · ficha del proyecto: calculada de los datos del proyecto (`datos_contrato` + base);
+#    sale siempre, después de la portada (`_ficha_proyecto_seccion`).
 #  · resumen_periodo: avance físico / financiero, desviación, semáforo y mensajes
 #    clave. Se captura por informe (`resumenes_periodo`); `fuente` queda lista para
 #    cuando el avance llegue de otro sistema ("externa") sin cambiar el informe.
@@ -35045,6 +35057,16 @@ def _ficha_proyecto_filas(proj: dict) -> List[List[str]]:
         ("MONTO DE OBRA SUPERVISADA", _dc_valor(dc, "monto", ("obra",))),
     ]
     return [[k, v] for k, v in filas if v]
+
+
+def _ficha_proyecto_seccion(proj: dict) -> Optional[dict]:
+    """Sección "FICHA DEL PROYECTO" de los informes, o None si el proyecto no tiene datos."""
+    filas = _ficha_proyecto_filas(proj)
+    if not filas:
+        return None
+    return {"titulo": "FICHA DEL PROYECTO", "blocks": [{
+        "type": "table", "heading": None, "headers": ["CONCEPTO", "DATO"], "rows": filas,
+        "col_widths": [0.35, 0.65], "empty_text": ""}]}
 
 
 def _fmt_pct(v: Optional[float]) -> str:
@@ -37083,8 +37105,8 @@ async def _gather_modulos_export_data(
     modulos = _sanitize_modulos(proj.get("modulos"))
     activos = modulos.get(categoria, {})
     out: dict = {
-        # Primeras: la ficha y el resumen abren el informe (el orden de las claves es el de impresión).
-        "ficha_proyecto": None, "resumen_periodo": None,
+        # Primera: el resumen abre la sección de módulos (el orden de las claves es el de impresión).
+        "resumen_periodo": None,
         "forestal": None, "seguridad": None, "riesgos": None, "estudios": None, "ambiental": None,
         "tabla_resumen": None, "fotos_lidar": None, "tapial": None,
         "pruebas_calidad": None, "control_calidad": None,
@@ -37103,13 +37125,6 @@ async def _gather_modulos_export_data(
         {"created_at": {"$gte": start_dt, "$lte": end_dt}},
         {"updated_at": {"$gte": start_dt, "$lte": end_dt}},
     ]}
-
-    if activos.get("ficha_proyecto"):
-        filas_ficha = _ficha_proyecto_filas(proj)
-        if filas_ficha:
-            out["ficha_proyecto"] = {"titulo": "FICHA DEL PROYECTO", "blocks": [{
-                "type": "table", "heading": None, "headers": ["CONCEPTO", "DATO"], "rows": filas_ficha,
-                "col_widths": [0.35, 0.65], "empty_text": ""}]}
 
     if activos.get("resumen_periodo"):
         resumen = await _resumen_del_periodo(pid, categoria, start_dt, end_dt)
@@ -37813,6 +37828,22 @@ async def export_reports_docx(
 
         # Un solo reporte por página → salto de página tras portada.
         doc.add_page_break()
+
+        # ---- Página FICHA DEL PROYECTO (siempre, después de la portada) --
+        _filas_ficha = _ficha_proyecto_filas(proj)
+        if _filas_ficha:
+            _fr = doc.add_paragraph().add_run("FICHA DEL PROYECTO")
+            _fr.bold = True
+            _fr.font.size = Pt(15)
+            _fr.font.color.rgb = BRAND_RGB
+            _ft = doc.add_table(rows=1 + len(_filas_ficha), cols=2)
+            _ft.style = "Table Grid"
+            for _ri, _fila in enumerate([["CONCEPTO", "DATO"]] + _filas_ficha):
+                for _j, _txt in enumerate(_fila):
+                    _r = _ft.rows[_ri].cells[_j].paragraphs[0].add_run(_txt)
+                    _r.bold = _ri == 0 or _j == 0
+                    _r.font.size = Pt(10)
+            doc.add_page_break()
 
         # ---- Página DATOS DE CONTRATO (OBRA / SUPERVISIÓN) -------------
         _contrato_blq = _contrato_bloques(proj)
@@ -41137,6 +41168,11 @@ async def export_reports_pptx(
                 pass
 
         _gd_names_p: List[str] = _gd_names_aligned(proj.get("general_data_names"), len(_gd_images_p))
+        # Ficha del proyecto: siempre, después de la portada y antes de Datos Generales.
+        _ficha = _ficha_proyecto_seccion(proj)
+        if _ficha:
+            _indice_mark("mod:ficha_proyecto", _ficha["titulo"])
+            _emit_modulos_closing_slides({"ficha_proyecto": _ficha})
         if _gd_images_p:
             for _gd_i, _b64 in enumerate(_gd_images_p):
                 _indice_mark(

@@ -25,7 +25,7 @@ CATS = ("reportes_diarios", "reportes_semanales", "reportes_mensuales")
 INNOVA = {
     "id": "p1", "name": "Villa del Real", "constructora": "Constructora Base", "contract_number": "C-BASE",
     "cliente_principal": "Innova Schools", "start_date": "2026-01-05", "end_date": "2026-12-18",
-    "modulos": {c: {"ficha_proyecto": True, "resumen_periodo": True} for c in CATS},
+    "modulos": {c: {"resumen_periodo": True} for c in CATS},
     "datos_contrato": {
         "obra": {"empresa": "ALFA SA", "contrato": "INV-VR-01", "ubicacion": "Tecámac, Estado de México",
                  "monto": "$10,000,000.00", "plazo_dias": "347"},
@@ -167,11 +167,11 @@ def test_el_informe_imprime_ficha_y_el_resumen_de_su_jerarquia():
             ini, fin = _ventana("2026-11-01", 6 if cat == "reportes_semanales" else 0)
             proj = await db.projects.find_one({"id": "p1"})
             out = await server._gather_modulos_export_data("p1", proj, ini, fin, cat)
-            assert out["ficha_proyecto"]["titulo"] == "FICHA DEL PROYECTO"
+            assert "ficha_proyecto" not in out  # ya no es módulo: la pone cada motor tras la portada
             assert fisico in repr(out["resumen_periodo"]), cat
-            # ficha y resumen abren el informe
+            # el resumen abre la sección de módulos
             claves = [k for k, v in out.items() if v]
-            assert claves[:2] == ["ficha_proyecto", "resumen_periodo"]
+            assert claves[0] == "resumen_periodo"
     _con_db(go)
 
 
@@ -183,10 +183,12 @@ def test_sin_resumen_en_la_ventana_o_con_el_modulo_apagado_no_se_imprime():
         proj = await db.projects.find_one({"id": "p1"})
         ini, fin = _ventana("2026-11-01", 6)
         out = await server._gather_modulos_export_data("p1", proj, ini, fin, "reportes_semanales")
-        assert out["resumen_periodo"] is None and out["ficha_proyecto"] is not None
+        assert out["resumen_periodo"] is None
         apagado = dict(proj, modulos={c: {} for c in CATS})
         out = await server._gather_modulos_export_data("p1", apagado, ini, fin, "reportes_semanales")
-        assert out["ficha_proyecto"] is None and out["resumen_periodo"] is None
+        assert out["resumen_periodo"] is None
+        # la ficha no depende de ningún interruptor
+        assert server._ficha_proyecto_seccion(apagado)["titulo"] == "FICHA DEL PROYECTO"
     _con_db(go)
 
 
@@ -244,8 +246,63 @@ def test_hitos_y_riesgos_salen_acumulados_en_los_tres_informes_y_lo_cerrado_se_o
     _con_db(go)
 
 
-def test_edificacion_enciende_ficha_y_resumen_en_los_tres_informes():
+def test_edificacion_enciende_resumen_en_los_tres_informes():
     m = server.modulos_por_defecto_de_tipo("edificacion")
-    assert all(m[c]["ficha_proyecto"] and m[c]["resumen_periodo"] for c in CATS)
+    assert all(m[c]["resumen_periodo"] for c in CATS)
     g = server.modulos_por_defecto_de_tipo("generica")
-    assert not any(g[c]["ficha_proyecto"] or g[c]["resumen_periodo"] for c in CATS)
+    assert not any(g[c]["resumen_periodo"] for c in CATS)
+
+
+# ------------------------------------------------------------------ la ficha sale siempre
+@pytest.mark.parametrize("formato", ["pdf", "pptx", "docx"])
+@pytest.mark.parametrize("periodo,tipo", [("today", "diario"), ("week", "semanal"), ("month", "mensual")])
+def test_la_ficha_abre_el_informe_sin_encender_nada(formato, periodo, tipo):
+    from test_capa_financiera import _texto
+
+    async def go(db):
+        await db.projects.insert_one(dict(INNOVA, modulos={c: {} for c in CATS}))
+        common = dict(pid="p1", period=periodo, period_type=tipo, area_id=None, scope=None, user=COORD)
+        extra = dict(recuento_nivel=None, recuento_node_ids=None, recuento_sin_datos=None)
+        if formato == "pdf":
+            resp = await server.export_reports_pdf(**common, **extra, estructura_solo=False)
+        elif formato == "pptx":
+            resp = await server.export_reports_pptx(**common, **extra)
+        else:
+            resp = await server.export_reports_docx(**common)
+        return b"".join([c async for c in resp.body_iterator])
+    data = _con_db(go)
+    if formato == "docx":  # en el orden del documento (`_texto` junta párrafos y tablas aparte)
+        import io
+
+        from docx import Document
+        texto = " ".join(t.text or "" for t in Document(io.BytesIO(data)).element.body.iter() if t.tag.endswith("}t"))
+    else:
+        texto = _texto(formato, data)
+    for esperado in ("FICHA DEL PROYECTO", "Innova Schools", "Ing. Ana Pérez", "347 días"):
+        assert esperado in texto, f"falta {esperado!r}"
+    # la ficha va antes de la hoja de contrato ("EMPRESA:" solo existe en esa hoja)
+    assert texto.index("Ing. Ana Pérez") < texto.index("EMPRESA:")
+
+
+def test_fondos_de_plantilla_no_se_recorren_por_la_ficha(tmp_path):
+    """Portada → ficha → Datos generales: el fondo "Mapa" sigue siendo el de Datos generales."""
+    import io
+
+    from pypdf import PdfReader
+    from reportlab.pdfgen import canvas
+
+    def pdf(textos):
+        buf = io.BytesIO()
+        c = canvas.Canvas(buf)
+        for t in textos:
+            c.drawString(50, 50, t)
+            c.showPage()
+        c.save()
+        return buf.getvalue()
+
+    tpl = tmp_path / "tpl.pdf"
+    tpl.write_bytes(pdf(["FONDO-PORTADA", "FONDO-MAPA", "FONDO-LIENZO"]))
+    out = server._overlay_pdf_on_template(pdf(["portada", "ficha", "mapa", "resto"]), str(tpl), [], [], 1, 1)
+    fondos = [next(f for f in ("PORTADA", "MAPA", "LIENZO") if f"FONDO-{f}" in p.extract_text())
+              for p in PdfReader(io.BytesIO(out)).pages]
+    assert fondos == ["PORTADA", "LIENZO", "MAPA", "LIENZO"]
