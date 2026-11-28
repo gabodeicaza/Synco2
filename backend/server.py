@@ -19572,13 +19572,16 @@ def _whatsapp_imagen_para_envio(b64_str: str) -> Optional[str]:
         return None
 
 
-async def _whatsapp_enviar_reporte(doc: dict) -> None:
+async def _whatsapp_enviar_reporte(doc: dict) -> Optional[str]:
     """Publica el reporte en el/los grupo(s) de WhatsApp del proyecto (Whapi.cloud).
 
     Todas las fotos vía POST /messages/image (el texto en la última); sin foto
     (o si el texto no cabe como pie de foto), POST /messages/text. Es
     best-effort: cualquier fallo se loguea y nunca afecta el reporte. Si el
     proyecto no tiene `whatsapp_group_id` (o faltan credenciales) no hace nada.
+
+    Deja el resultado en el reporte (`whatsapp_enviado_at` / `whatsapp_error`)
+    y devuelve el error, o None si no hubo ninguno.
     """
     try:
         if not WHAPI_TOKEN:
@@ -19609,7 +19612,7 @@ async def _whatsapp_enviar_reporte(doc: dict) -> None:
         # va en la ÚLTIMA foto; si no, las fotos van solas y el texto después.
         texto_en_ultima = bool(medias) and len(texto) <= _WHATSAPP_MAX_CAPTION
 
-        async def _enviar_a_grupo(client: "httpx.AsyncClient", group_id: str) -> None:
+        async def _enviar_a_grupo(client: "httpx.AsyncClient", group_id: str) -> Optional[str]:
             resp = None
             for i, media in enumerate(medias):
                 es_ultima = i == len(medias) - 1
@@ -19630,19 +19633,95 @@ async def _whatsapp_enviar_reporte(doc: dict) -> None:
             if resp.status_code >= 300:
                 log.warning("[whatsapp] Whapi respondió %s para el grupo %s: %s",
                             resp.status_code, group_id, resp.text[:300])
-            else:
-                log.info("[whatsapp] reporte %s enviado al grupo %s (proyecto %s)",
-                         doc.get("id"), group_id, doc["project_id"])
+                return f"WhatsApp respondió {resp.status_code}"
+            log.info("[whatsapp] reporte %s enviado al grupo %s (proyecto %s)",
+                     doc.get("id"), group_id, doc["project_id"])
+            return None
 
         # Un grupo que falle (ID erróneo, sin permiso...) no impide el envío a los demás.
+        error: Optional[str] = None
         async with httpx.AsyncClient(timeout=30.0) as client:
             for group_id in group_ids:
                 try:
-                    await _enviar_a_grupo(client, group_id)
+                    error = await _enviar_a_grupo(client, group_id) or error
                 except Exception as exc:
                     log.exception("[whatsapp] fallo enviando al grupo %s: %s", group_id, exc)
+                    error = "No se pudo conectar con WhatsApp"
+        await _whatsapp_registrar_envio(doc, error)
+        return error
     except Exception as exc:
         log.exception("[whatsapp] fallo enviando reporte: %s", exc)
+        await _whatsapp_registrar_envio(doc, "Error al preparar el envío")
+        return "Error al preparar el envío"
+
+
+async def _whatsapp_registrar_envio(doc: dict, error: Optional[str]) -> None:
+    campos: Dict[str, Any] = {"whatsapp_error": error}
+    if not error:
+        campos["whatsapp_enviado_at"] = datetime.now(timezone.utc)
+    try:
+        await db.reports.update_one({"id": doc.get("id")}, {"$set": campos})
+    except Exception:
+        log.warning("[whatsapp] no se pudo registrar el envío del reporte %s", doc.get("id"), exc_info=True)
+
+
+# Reenvío manual: si WhatsApp se desconecta, el Coordinador elige qué reportes volver a publicar.
+_WHATSAPP_MAX_LISTA = 300
+
+
+@api.get("/projects/{project_id}/whatsapp/reportes")
+async def whatsapp_reportes(project_id: str, desde: str, user: dict = Depends(require_role(ROLE_COORD))):
+    """Reportes capturados desde la fecha dada (CDMX), con el estado de su envío."""
+    project = await ensure_project_access(user, project_id)
+    try:
+        dia = _fecha_flexible(desde)
+    except ValueError:
+        raise HTTPException(400, "Fecha inválida")
+    inicio = datetime(dia.year, dia.month, dia.day, tzinfo=MX_TZ).astimezone(timezone.utc)
+    # Si hay más que el tope, se quedan los más recientes.
+    docs = await db.reports.find(
+        {"project_id": project_id, "created_at": {"$gte": inicio}},
+        {"_id": 0, "id": 1, "created_at": 1, "captured_by_name": 1, "node_path_names": 1, "title": 1,
+         "n_images": 1, "whatsapp_enviado_at": 1, "whatsapp_error": 1},
+    ).sort("created_at", -1).to_list(length=_WHATSAPP_MAX_LISTA)
+
+    def _utc(v: Any) -> Optional[str]:
+        if not isinstance(v, datetime):
+            return None
+        return (v if v.tzinfo else v.replace(tzinfo=timezone.utc)).isoformat()
+
+    return {
+        "configurado": bool(WHAPI_TOKEN and _whatsapp_group_ids(project.get("whatsapp_group_id"))),
+        "reportes": [{
+            "id": d["id"],
+            "created_at": _utc(d.get("created_at")),
+            "autor": d.get("captured_by_name") or "",
+            "nodo": (d.get("node_path_names") or [""])[-1],
+            "titulo": d.get("title"),
+            "fotos": d.get("n_images") or 0,
+            "enviado_at": _utc(d.get("whatsapp_enviado_at")),
+            "error": d.get("whatsapp_error"),
+        } for d in reversed(docs)],  # en orden de captura
+    }
+
+
+@api.post("/reports/{rid}/whatsapp/reenviar")
+async def whatsapp_reenviar(rid: str, user: dict = Depends(require_role(ROLE_COORD))):
+    """Vuelve a publicar un reporte (texto y fotos) en los grupos del proyecto."""
+    r = await db.reports.find_one({"id": rid})
+    if not r:
+        raise HTTPException(404, "Reporte no existe")
+    project = await ensure_project_access(user, r["project_id"])
+    if not WHAPI_TOKEN:
+        raise HTTPException(400, "El servidor no tiene configurado WhatsApp (Whapi)")
+    if not _whatsapp_group_ids(project.get("whatsapp_group_id")):
+        raise HTTPException(400, "El proyecto no tiene grupo de WhatsApp")
+    r.pop("_id", None)
+    await fotos_store.hidratar_uno(db, r)
+    error = await _whatsapp_enviar_reporte(r)
+    if error:
+        raise HTTPException(502, f"No se envió: {error}")
+    return {"ok": True}
 
 
 async def _notify_supervisors_new_report(

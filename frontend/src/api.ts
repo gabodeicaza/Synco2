@@ -823,6 +823,17 @@ export interface TrazConcreto {
 }
 export interface TrazImportResultado { creados: number; duplicados: number; omitidas: string[]; hojas: Record<string, number> }
 // === Reporte diario a directivos (PDF por correo y WhatsApp) ==============
+export interface WhatsappReporte {
+  id: string;
+  created_at: string | null;
+  autor: string;
+  nodo: string;
+  titulo: string | null;
+  fotos: number;
+  enviado_at: string | null;
+  error: string | null;
+}
+
 export interface ReporteDirectivosConfig {
   activo: boolean;
   hora: string; // HH:MM, hora de CDMX
@@ -3514,6 +3525,9 @@ export const api = {
   downloadControlCalidadPdf: (pid: string, rid: string) =>
     _downloadFile(`${BASE}/projects/${pid}/control-calidad/${rid}/pdf`, 'control-calidad.pdf', 'No se pudo descargar el PDF'),
   listTrazConcreto: (pid: string) => request<TrazConcreto[]>('GET', `/projects/${pid}/trazabilidad-concreto`),
+  whatsappReportes: (pid: string, desde: string) =>
+    request<{ configurado: boolean; reportes: WhatsappReporte[] }>('GET', `/projects/${pid}/whatsapp/reportes?desde=${encodeURIComponent(desde)}`),
+  whatsappReenviar: (rid: string) => request<{ ok: boolean }>('POST', `/reports/${rid}/whatsapp/reenviar`),
   reporteDirGetConfig: (pid: string) => request<ReporteDirectivosConfig>('GET', `/projects/${pid}/reporte-directivos/config`),
   reporteDirPutConfig: (pid: string, body: Partial<Pick<ReporteDirectivosConfig, 'activo' | 'hora' | 'dias' | 'correos' | 'whatsapp'>>) =>
     request<ReporteDirectivosConfig>('PUT', `/projects/${pid}/reporte-directivos/config`, body),

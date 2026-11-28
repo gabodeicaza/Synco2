@@ -1546,6 +1546,15 @@ export default function ProjectDetailScreen() {
                   onPress={() => router.push({ pathname: '/(coord)/projects/[id]/reporte-directivos' as any, params: { id: pid } })}
                 />
               </View>
+              {/* Si WhatsApp se desconecta, aquí se vuelven a publicar los reportes que no llegaron. */}
+              <View style={{ marginBottom: spacing.md }}>
+                <ActionTile
+                  icon="logo-whatsapp"
+                  title="Reenviar reportes a WhatsApp"
+                  subtitle="Vuelve a mandar al grupo los reportes que no llegaron"
+                  onPress={() => router.push({ pathname: '/(coord)/projects/[id]/whatsapp-reenvio' as any, params: { id: pid } })}
+                />
+              </View>
               {/* Trazabilidad: hub con todo lo que existe (categorías, documentos,
                   estatus y archivos). Va hasta arriba de Operación. */}
               <View style={{ marginBottom: spacing.md }}>

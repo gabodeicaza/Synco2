@@ -200,3 +200,36 @@ def test_un_grupo_que_falla_no_impide_los_demas(whapi, monkeypatch):
     monkeypatch.setattr(server, "db", _FakeDb(proyecto))
     asyncio.run(server._whatsapp_enviar_reporte(_doc()))
     assert [b["to"] for _u, _h, b in whapi.llamadas] == [_GRUPO2]
+
+
+class _ColRegistro:
+    def __init__(self):
+        self.cambios = []
+
+    async def update_one(self, filtro, cambio):
+        self.cambios.append((filtro, cambio["$set"]))
+
+
+def test_envio_correcto_queda_registrado(whapi, monkeypatch):
+    db = _FakeDb(_PROYECTO)
+    db.reports = _ColRegistro()
+    monkeypatch.setattr(server, "db", db)
+    assert asyncio.run(server._whatsapp_enviar_reporte(_doc())) is None
+    (filtro, campos), = db.reports.cambios
+    assert filtro == {"id": "r1"} and campos["whatsapp_error"] is None and campos["whatsapp_enviado_at"]
+
+
+def test_rechazo_de_whapi_se_devuelve_y_queda_registrado(whapi, monkeypatch):
+    class _Rechazo(_Resp):
+        status_code = 500
+
+    async def post(self, url, headers=None, json=None):
+        return _Rechazo()
+
+    monkeypatch.setattr(whapi, "post", post)
+    db = _FakeDb(_PROYECTO)
+    db.reports = _ColRegistro()
+    monkeypatch.setattr(server, "db", db)
+    assert asyncio.run(server._whatsapp_enviar_reporte(_doc([_PNG]))) == "WhatsApp respondió 500"
+    (_filtro, campos), = db.reports.cambios
+    assert campos == {"whatsapp_error": "WhatsApp respondió 500"}
