@@ -32039,7 +32039,7 @@ async def export_reports_pdf(
             grupos_ag = _actividades_grupos_por_area(actividades_resumen_frente)
             AG_COLS = 3
             AG_PAD = 0.35 * cm
-            AG_FONT = 14
+            AG_FONT = 12
             AG_GAP = 3
             AG_SPC_H = 16
             AG_BRAND = HexColor(_sanitize_color_hex(project_color) or "#003366")
@@ -32082,7 +32082,8 @@ async def export_reports_pdf(
                             par = Paragraph(_xml_escape(ln[len(ACT_SUBTITULO):]), AG_SUB)
                         else:
                             par = Paragraph(_xml_escape(ln), AG_TXT, bulletText="•")
-                        entradas_ag.append((False, par, par.wrap(ag_txt_w, 10000)[1] + AG_GAP))
+                        aire = AG_FONT if grp.get("supervision") else 0  # línea en blanco entre áreas
+                        entradas_ag.append((False, par, par.wrap(ag_txt_w, 10000)[1] + AG_GAP + aire))
                 columnas: list = []
                 cur: list = []
                 usado = 0.0
@@ -32100,9 +32101,10 @@ async def export_reports_pdf(
 
                 for pi in range(0, max(len(columnas), 1), AG_COLS):
                     if pi == 0:
+                        _clave = grp.get("clave") or grp["area"]
                         _indice_mark(
-                            f"actfrente:{grp['area']}",
-                            f"Resumen de actividades · {grp['area']}" if grp["area"] else "Actividades generales",
+                            f"actfrente:{_clave}",
+                            f"Resumen de actividades · {_clave}" if _clave else "Actividades generales",
                         )
                     if not con_membrete_ag:  # con membrete el título va en la banda
                         c.setFillColor(AG_TITLE_COLOR)
@@ -32122,7 +32124,7 @@ async def export_reports_pdf(
                         for par, h, antes in col:
                             y -= antes
                             par.wrapOn(c, ag_txt_w, 10000)
-                            par.drawOn(c, ci * ag_col_w + AG_PAD, y - (h - AG_GAP))
+                            par.drawOn(c, ci * ag_col_w + AG_PAD, y - par.height)
                             y -= h
                     c.showPage()
                     page_num += 1
@@ -42354,7 +42356,7 @@ async def export_reports_pptx(
             con_membrete = tpl_master_slide is not None
             RF_COLS = 3
             RF_PAD = Cm(0.35)
-            RF_FONT = 14
+            RF_FONT = 12
             RF_LINE = int(RF_FONT * 1.2 * 12700)
             RF_GAP = int(Pt(3))
             RF_SPC_ANTES_H = int(Pt(16))
@@ -42393,6 +42395,8 @@ async def export_reports_pptx(
                             entradas.append(("s", ln, RF_LINE * _pptx_texto_lineas(ln, rf_txt_w, RF_FONT) + RF_GAP))
                         else:
                             entradas.append(("b", ln, RF_LINE * _pptx_texto_lineas(ln, rf_txt_w - RF_INDENT, RF_FONT) + RF_GAP))
+                if grp.get("supervision"):  # una línea en blanco entre áreas
+                    entradas = [(t, x, h + RF_LINE) for t, x, h in entradas]
                 columnas: list = []
                 cur: list = []
                 usado = 0
@@ -42409,7 +42413,8 @@ async def export_reports_pptx(
 
                 for pi in range(0, max(len(columnas), 1), RF_COLS):
                     if pi == 0:
-                        _indice_mark(f"actfrente:{grp['area']}", f"Resumen de actividades · {grp['area']}" if grp["area"] else "Actividades generales")
+                        _clave = grp.get("clave") or grp["area"]
+                        _indice_mark(f"actfrente:{_clave}", f"Resumen de actividades · {_clave}" if _clave else "Actividades generales")
                     _banda_actual[0] = "ACTIVIDADES GENERALES"
                     slide = _clone_membrete()
                     if not con_membrete:
@@ -42435,7 +42440,7 @@ async def export_reports_pptx(
                             run.font.size = Pt(RF_FONT)
                             run.font.bold = tipo == "h"
                             run.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
-                            par.space_after = Pt(3)
+                            par.space_after = Pt(3 + (RF_FONT if grp.get("supervision") else 0))
                             if tipo == "h" and k > 0:
                                 par.space_before = Pt(16)
                             if tipo == "b":
@@ -44738,11 +44743,81 @@ def _actividades_grupos_con_general(por_area: list) -> list:
     return [{"area": "", "bloques": bloques}] + list(por_area)
 
 
+# Orden de las disciplinas bajo "Supervisión:" (el del informe de referencia).
+_ORDEN_SUPERVISION = ("seguridad", "calidad", "transito", "ambient", "topograf", "social")
+
+
+_MAX_PARRAFO_SUPERVISION = 1000  # caracteres: cabe en una columna de la diapositiva
+
+
+def _partir_parrafo(parrafo: str, maximo: int = _MAX_PARRAFO_SUPERVISION) -> List[str]:
+    """Un párrafo más largo que una columna se parte entre palabras (de
+    preferencia al terminar una frase); la continuación repite el área. Pura."""
+    area = parrafo.split(". ", 1)[0]
+    cabeza = f"{area} (continúa). " if area == area.upper() and len(area) < 60 else ""
+    partes, resto = [], parrafo
+    while len(resto) > maximo:
+        corte = resto.rfind(". ", maximo // 2, maximo) + 1
+        if corte <= 0:
+            corte = resto.rfind(" ", maximo // 2, maximo)
+        if corte <= 0:
+            corte = maximo
+        partes.append(resto[:corte].rstrip())
+        resto = cabeza + resto[corte:].lstrip()
+    return partes + [resto]
+
+
+def _parrafo_supervision(grupo: dict) -> str:
+    """Todas las actividades de un Área en un párrafo "ÁREA. texto. texto.",
+    anteponiendo la estación/poste cuando lo traen. "" si no hay ninguna. Pura."""
+    frases: list = []
+    for bloque in grupo["bloques"]:
+        titulo = bloque["titulo"] if bloque["titulo"] != "General" else ""
+        lugar, poste = titulo, ""
+        for linea in bloque["lineas"]:
+            if linea.startswith(ACT_SUBTITULO):
+                poste = linea[len(ACT_SUBTITULO):]
+                continue
+            texto = " ".join(linea.split())
+            if not texto or texto.lower().rstrip(".") in ("sin actividad", "sin actividades"):
+                continue
+            prefijo = " ".join(x for x in (lugar, poste) if x)
+            if prefijo:
+                texto = f"{prefijo}: {texto}"
+                lugar = poste = ""  # una sola vez por estación/poste
+            frases.append(texto if texto[-1] in ".:;!?" else texto + ".")
+    if not frases:
+        return ""
+    area = (grupo["area"] or "").strip()
+    if not area or area.lower() in ("sin área", AREA_SUPERVISION.lower()):
+        return " ".join(frases)
+    return f"{area.upper()}. " + " ".join(frases)
+
+
 def _actividades_grupos_por_area(por_area: list) -> list:
-    """Una diapositiva/hoja (o más) por Área, con su ícono y nombre arriba — como
-    la referencia. Sin ninguna actividad queda un grupo vacío para que la
+    """Grupos a imprimir en "Actividades generales", como la referencia: Obra
+    civil con sus encabezados por frente y, en otra diapositiva/hoja, TODAS las
+    demás áreas bajo un solo subtítulo "Supervisión:", una viñeta por área (sin
+    título propio por área). Sin actividades queda un grupo vacío para que la
     sección exista (y se pueda apagar en el índice)."""
-    return list(por_area) or [{"area": "", "bloques": []}]
+    civil, otras = [], []
+    for g in por_area:
+        (civil if _area_grupo_informe(g["area"]) == AREA_OBRA_CIVIL else otras).append(g)
+    grupos = []
+    if civil:
+        grupos.append({"area": AREA_OBRA_CIVIL, "bloques": [b for g in civil for b in g["bloques"]]})
+
+    def _orden(g):
+        nombre = _minusculas_sin_acentos(g["area"])
+        pos = next((k for k, clave in enumerate(_ORDEN_SUPERVISION) if clave in nombre), len(_ORDEN_SUPERVISION))
+        return (pos, nombre)
+
+    parrafos = [parte for t in map(_parrafo_supervision, sorted(otras, key=_orden)) if t
+                for parte in _partir_parrafo(t)]
+    if parrafos:
+        grupos.append({"area": AREA_OBRA_CIVIL, "clave": AREA_SUPERVISION, "supervision": True,
+                       "bloques": [{"titulo": "", "lineas": [ACT_SUBTITULO + "Supervisión:"] + parrafos}]})
+    return grupos or [{"area": "", "bloques": []}]
 
 
 def _actividades_resumen_por_frente_con_respaldo(items: list, nodes_by_id: dict) -> list:

@@ -128,3 +128,27 @@ def test_al_subir_una_foto_la_anterior_queda_como_referencia():
         asyncio.run(go())
     finally:
         s.db = old
+
+
+def test_actividades_generales_un_solo_titulo_y_las_areas_como_vinetas():
+    grupos = s._actividades_grupos_por_area([
+        {"area": "SOCIAL", "bloques": [{"titulo": "", "lineas": ["Seguimiento al EIU"]}]},
+        {"area": "OBRA CIVIL", "bloques": [{"titulo": "Estación 1", "lineas": ["Cimbra de muro."]}]},
+        {"area": "Seguridad", "bloques": [{"titulo": "Estación 1", "lineas": ["Plática de seguridad."]},
+                                          {"titulo": "Estación 2", "lineas": ["Sin actividad"]}]},
+    ])
+    assert [g["area"] for g in grupos] == ["OBRA CIVIL", "OBRA CIVIL"]
+    assert grupos[1]["bloques"] == [{"titulo": "", "lineas": [
+        s.ACT_SUBTITULO + "Supervisión:",
+        "SEGURIDAD. Estación 1: Plática de seguridad.",
+        "SOCIAL. Seguimiento al EIU.",
+    ]}]
+    assert s._actividades_grupos_por_area([]) == [{"area": "", "bloques": []}]
+
+
+def test_parrafo_de_supervision_muy_largo_se_parte_sin_perder_texto():
+    largo = "CALIDAD. " + " ".join(f"Verificación número {i}." for i in range(150))
+    partes = s._partir_parrafo(largo)
+    assert len(partes) > 2 and all(len(p) <= s._MAX_PARRAFO_SUPERVISION for p in partes)
+    assert all(p.startswith("CALIDAD (continúa). ") for p in partes[1:])
+    assert " ".join([partes[0]] + [p[len("CALIDAD (continúa). "):] for p in partes[1:]]) == largo
