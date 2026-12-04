@@ -202,6 +202,12 @@ def test_historial_por_mes():
     assert celdas[:8] == [None] * 8 and celdas[8] == "peligro"  # inicia en agosto de 2026
 
 
+def test_real_del_frente_es_lo_ejecutado_en_dinero_no_el_avance_fisico():
+    data = _dirac(1, 2)
+    data["frentes"][0]["totales"].update(importe_ejecutado="91420", porcentaje_avance_fisico=37.7)
+    assert server._op_cronograma(data, HOY)["filas"][0]["real"] == pytest.approx(45.71)
+
+
 def test_dinero_desde_dirac_ignora_estimaciones_posteriores():
     din = server._op_dinero(_dirac(), HOY)
     assert (din["estimaciones"], din["estimado"], din["pagado"], din["por_pagar"]) == (2, 150000, 100000, 50000)

@@ -9167,10 +9167,11 @@ def _op_cronograma(data: dict, fecha: date, max_filas: int = ONEPAGE_MAX_FILAS) 
                                       importe, atraso, meses, fecha))
         t = f.get("totales") or {}
         importe_f = _dd(t.get("importe"))
-        if t.get("porcentaje_avance_fisico") is not None:
-            real_f = float(_dd(t["porcentaje_avance_fisico"]))
+        # El real del frente se mide como el total y el SPI: importe ejecutado entre contratado.
+        if t.get("importe_ejecutado") is not None and importe_f > 0:
+            real_f = float(_dd(t["importe_ejecutado"]) / importe_f * 100)
         else:
-            real_f = float(_dd(t.get("importe_ejecutado")) / importe_f * 100) if importe_f > 0 else 0.0
+            real_f = float(_dd(t.get("porcentaje_avance_financiero", t.get("porcentaje_avance_fisico"))))
         ini_f = min(inis) if inis else _ix_fecha_iso(f.get("fecha_inicio"))
         fin_f = max(fines) if fines else _ix_fecha_iso(f.get("fecha_fin"))
         puntos = _dirac_programa_vigente({"avance_programado_del_contrato": f.get("avance_programado") or []})["avance_programado_del_contrato"]
@@ -9682,7 +9683,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             est.extend([("BACKGROUND", (0, i), (-1, i), CABECERA), ("SPAN", (1, i), (3, i))])
         out = [Spacer(1, 6), banda("Cronograma por mes · contrato de supervisión (Dirac)", WP), compacta(filas, anchos, est)]
         leyenda = [f'<font name="ZapfDingbats" color="{color}">n</font> {escape(texto)}' for _c, texto, color in ONEPAGE_ESTADOS]
-        notas = "Dif. = plan − real, en puntos. Plan del total: programa de Dirac. Plan de cada frente: su programa si viene completo; si no, el de sus conceptos, que se reparte de forma lineal entre su inicio y su fin."
+        notas = "Dif. = plan − real, en puntos. Real del total y de cada frente: importe ejecutado entre contratado; el de cada concepto: cantidad ejecutada. Plan del total: programa de Dirac. Plan de cada frente: su programa si viene completo; si no, el de sus conceptos, que se reparte de forma lineal entre su inicio y su fin."
         if cr["conceptos_omitidos"]:
             notas += f" No caben {cr['conceptos_omitidos']} concepto(s): se muestran primero los más atrasados."
         if cr["frentes_omitidos"]:
