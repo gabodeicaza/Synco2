@@ -106,6 +106,101 @@ def test_la_pagina_1_cabe_en_una_hoja(avance):
     assert ("Curva S" in p1.title() or "CURVA S" in p1) == bool(avance)
 
 
+def _dirac(n_frentes=3, n_conceptos=2):
+    def concepto(i, j):
+        return {"descripcion": f"Concepto {i}.{j} con una descripción larga para probar el recorte del texto",
+                "fecha_inicio": "2026-08-01", "fecha_fin": "2026-10-31" if j == 1 else "2027-02-28",
+                "pu": "100", "cantidad": "1000", "estado_ejecucion": {"estatus": "en_ejecucion", "dias_atraso": 27 if j == 1 else 0},
+                "avance_fisico": {"registros": [{"fecha_hora": "2026-09-15", "cantidad_confirmada": 400},
+                                                {"fecha_hora": "2026-11-20", "cantidad_confirmada": 200}]}}
+
+    imp = 100000 * n_conceptos
+    total = imp * n_frentes
+    return {
+        "contrato": {"id_contrato": "C-001", "contratista": "Constructora de Prueba SA de CV", "importe": str(total),
+                     "anticipo": str(total // 10), "fecha_inicio": "2026-08-01", "fecha_final": "2027-02-28"},
+        "totales": {"importe": str(total), "importe_ejecutado": str(total * 6 // 10),
+                    "porcentaje_avance_fisico": 60, "porcentaje_avance_financiero": 45},
+        "avance_programado_del_contrato": [{"fecha": f, "importe": str(total // 5)}
+                                           for f in ("2026-08-31", "2026-09-30", "2026-10-31", "2026-11-30", "2026-12-31")],
+        "estimaciones": [
+            {"numero_estimacion": 1, "importe": "100000", "alcance_liquido": "90000", "fecha_fin": "2026-09-30", "estatus": "Pagada", "pagado": True},
+            {"numero_estimacion": 2, "importe": "50000", "alcance_liquido": "45000", "fecha_fin": "2026-10-31", "estatus": "Sin autorizar", "pagado": False},
+            {"numero_estimacion": 3, "importe": "70000", "fecha_fin": "2026-12-31", "estatus": "Autorizada", "pagado": False}],
+        "frentes": [{"frente": i, "descripcion": f"Frente {i}",
+                     "totales": {"importe": str(imp), "importe_ejecutado": str(imp * 6 // 10),
+                                 "porcentaje_avance_fisico": 60, "porcentaje_avance_financiero": 45},
+                     "conceptos": [concepto(i, j) for j in range(1, n_conceptos + 1)]} for i in range(1, n_frentes + 1)],
+    }
+
+
+def test_semaforo_igual_que_la_leyenda_del_one_page():
+    fin, corte = date(2026, 12, 31), HOY
+    assert server._op_estado(50, 50, fin, corte) == "tiempo"
+    assert server._op_estado(51, 50, fin, corte) == "adecuado"
+    assert server._op_estado(55, 50, fin, corte) == "inquietante"
+    assert server._op_estado(56, 50, fin, corte) == "peligro"
+    assert server._op_estado(0, 0, fin, corte) == "no_iniciada"
+    assert server._op_estado(100, 98, date(2026, 8, 23), corte) == "peligro"  # vencida sin terminar
+    assert server._op_estado(100, 100, date(2026, 8, 23), corte) == "tiempo"
+    assert server._op_estado(None, 10, fin, corte) is None
+
+
+def test_cronograma_desde_dirac():
+    cr = server._op_cronograma(_dirac(), HOY)
+    assert [f["num"] for f in cr["filas"]] == ["1", "1.1", "1.2", "2", "2.1", "2.2", "3", "3.1", "3.2"]
+    k = cr["filas"][1]
+    assert k["real"] == pytest.approx(60.0) and k["plan"] == 100.0 and k["estado"] == "peligro" and k["atraso"] == 27
+    assert len(k["celdas"]) == server.ONEPAGE_SEMANAS and k["celdas"][-1] == "peligro"
+    assert k["celdas"][0] == "peligro"  # en agosto ya había iniciado y aún sin avance
+    tarde = _dirac(1, 1)
+    tarde["frentes"][0]["conceptos"][0].update(fecha_inicio="2026-11-02", avance_fisico={"registros": []},
+                                               estado_ejecucion={"estatus": "pendiente"})
+    assert server._op_cronograma(tarde, HOY)["filas"][1]["celdas"][0] is None  # semana previa a su inicio
+    assert cr["total"]["plan"] == pytest.approx(60.0) and cr["total"]["real"] == pytest.approx(60.0)
+
+
+def test_cronograma_sin_registros_no_inventa_historia():
+    data = _dirac(1, 1)
+    data["frentes"][0]["conceptos"][0]["avance_fisico"] = {"registros": []}
+    data["frentes"][0]["conceptos"][0]["estado_ejecucion"]["estatus"] = "terminado"
+    k = server._op_cronograma(data, HOY)["filas"][1]
+    assert set(k["celdas"][:-1]) == {None} and k["celdas"][-1] == "tiempo"
+
+
+def test_cronograma_grande_deja_los_frentes_y_los_conceptos_mas_atrasados():
+    cr = server._op_cronograma(_dirac(8, 10), HOY)
+    assert len(cr["filas"]) == server.ONEPAGE_MAX_FILAS and sum(f["nivel"] == 0 for f in cr["filas"]) == 8
+    assert cr["conceptos_omitidos"] == 80 - 20
+    assert any(f["atraso"] == 27 for f in cr["filas"] if f["nivel"] == 1)
+
+
+def test_dinero_desde_dirac_ignora_estimaciones_posteriores():
+    din = server._op_dinero(_dirac(), HOY)
+    assert (din["estimaciones"], din["estimado"], din["pagado"], din["por_pagar"]) == (2, 150000, 100000, 50000)
+    assert (din["sin_autorizar"], din["liquido_por_cobrar"]) == (50000, 45000)
+    assert din["total"]["ejecutado"] == 360000 and din["sin_estimar"] == 210000
+    assert server._op_dinero({"totales": {"importe": 0}}, HOY) is None
+
+
+@pytest.mark.parametrize("frentes,conceptos", [(3, 2), (8, 10), (40, 3)])
+def test_la_portada_one_page_cabe_en_una_hoja_horizontal(frentes, conceptos):
+    import pymupdf
+
+    d = _datos(_AVANCE)
+    data = _dirac(frentes, conceptos)
+    d["onepage"] = {"cronograma": server._op_cronograma(data, HOY), "dinero": server._op_dinero(data, HOY), "desactualizado": False}
+    d["jornales"] = [None] + [700 + 10 * i for i in range(server.ONEPAGE_SEMANAS - 1)]
+    d["pendientes"] = {"abiertos": 20, "resueltos_hoy": 0, "lista": [{"titulo": "Liberar frente " * 12, "contrato": "obra"}] * 8}
+    d["avance"] = {**_AVANCE, "alertas": [{"nivel": "rojo", "texto": "Concepto con atraso " * 10}] * 6}
+    doc = pymupdf.open(stream=server._reporte_dir_pdf(d), filetype="pdf")
+    p1 = doc[0].get_text()
+    assert doc[0].rect.width > doc[0].rect.height and doc[1].rect.width < doc[1].rect.height
+    for texto in ("CRONOGRAMA", "DINERO POR FRENTE", "RESUMEN FINANCIERO", "RESTRICCIONES", "Generado el"):
+        assert texto in p1
+    assert "1. AVANCE DEL PROYECTO" in doc[1].get_text()
+
+
 def test_destinos_whatsapp():
     assert server._reporte_dir_destino_whatsapp("+52 1 55 1234-5678") == "5215512345678"
     assert server._reporte_dir_destino_whatsapp("120363430765044545@g.us") == "120363430765044545@g.us"

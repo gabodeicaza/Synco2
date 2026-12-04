@@ -1,5 +1,5 @@
-// Reporte diario a directivos: PDF interno con una primera página de indicadores y
-// tendencias y después el detalle del día. El avance sale solo de Dirac.
+// Reporte diario a directivos: PDF interno con una portada "one page" (indicadores,
+// cronograma, dinero y restricciones) y después el detalle. Avance y dinero solo de Dirac.
 // Aquí el Coordinador define a qué hora (CDMX), a qué correos y WhatsApp se envía, descarga
 // el PDF de cualquier fecha o lo manda en el momento para probar.
 import React, { useCallback, useEffect, useState } from 'react';
@@ -137,7 +137,7 @@ export default function ReporteDirectivosScreen({ projectId }: { projectId: stri
       <ScrollView contentContainerStyle={[st.scroll, { paddingBottom: insets.bottom + 32 }]} keyboardShouldPersistTaps="handled">
         <View style={st.col}>
           <Text style={st.intro}>
-            PDF interno: la primera página resume el día con indicadores y gráficas de personal y equipo; después va el detalle. El avance sale solo de Dirac.
+            PDF interno: la portada es un one page (indicadores, cronograma por semana, dinero y restricciones); después va el detalle. El avance y el dinero salen solo de Dirac.
           </Text>
           {cargando ? <ActivityIndicator color={colors.primary} style={{ marginVertical: spacing.md }} /> : null}
           {error ? <InlineError message={error} /> : null}

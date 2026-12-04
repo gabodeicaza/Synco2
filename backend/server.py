@@ -8503,8 +8503,8 @@ async def importar_traz_concreto(pid: str, file: UploadFile = File(...), user: d
 
 
 # === REPORTE DIARIO A DIRECTIVOS ===========================================
-# PDF interno para los altos mandos. La página 1 es un "one page" de indicadores y
-# tendencias; después va el detalle: avance y curva S (SOLO con datos cargados en
+# PDF interno para los altos mandos. La portada (A3 horizontal) es un "one page": indicadores,
+# cronograma semaforizado, dinero (Dirac) y restricciones; después va el detalle: avance y curva S (SOLO con datos cargados en
 # Dirac, nunca del plan propio), semáforo, lo que se registró HOY en control de calidad
 # (fotos, colados de la trazabilidad, pruebas), las actividades generales, alertas
 # y pendientes, el clima y fotos del día. Se genera a demanda o se envía solo por
@@ -8762,6 +8762,249 @@ def _reporte_dir_texto(d: dict) -> str:
     return "\n".join(lineas)
 
 
+# --- Portada "one page": cronograma semaforizado y dinero, ambos SOLO desde Dirac ---------
+ONEPAGE_SEMANAS = 16
+ONEPAGE_MAX_FILAS = 28
+ONEPAGE_MAX_FRENTES_DINERO = 14
+# Mismos estados y colores que la leyenda del one page en Excel. "Dif" = plan − real (puntos).
+ONEPAGE_ESTADOS = (
+    ("no_iniciada", "No iniciada", "#808080"),
+    ("tiempo", "En tiempo", "#0070C0"),
+    ("adecuado", "Adecuado (hasta 1 pt abajo)", "#00B050"),
+    ("inquietante", "Inquietante (hasta 5 pts abajo)", "#FFFF00"),
+    ("peligro", "Peligroso (más de 5 pts abajo o vencida)", "#FF0000"),
+)
+
+
+def _op_estado(plan: Optional[float], real: float, fin: Optional[date], corte: date) -> Optional[str]:
+    """Estado de una actividad en la fecha `corte`. None = no se puede juzgar (sin programa)."""
+    if real >= 99.995:
+        return "tiempo"
+    if fin and corte > fin:
+        return "peligro"
+    if plan is None:
+        return None
+    if plan <= 0 and real <= 0:
+        return "no_iniciada"
+    dif = round(plan - real, 2)
+    if dif <= 0:
+        return "tiempo"
+    if dif <= 1:
+        return "adecuado"
+    return "inquietante" if dif <= 5 else "peligro"
+
+
+def _op_lineal(ini: Optional[date], fin: Optional[date], corte: date) -> Optional[float]:
+    if not ini or not fin or fin < ini:
+        return None
+    if corte < ini:
+        return 0.0
+    return min(100.0, ((corte - ini).days + 1) * 100.0 / ((fin - ini).days + 1))
+
+
+def _op_programado(puntos: list, total: Decimal, corte: date) -> Optional[float]:
+    """% programado acumulado al corte (misma regla que la curva S: puntos con fecha <= corte)."""
+    puntos = [p for p in puntos or [] if p.get("fecha")]
+    if not puntos or total <= 0:
+        return None
+    acum = sum((_dd(p.get("importe")) for p in puntos if str(p["fecha"])[:10] <= corte.isoformat()), start=Decimal("0"))
+    return float(min(acum / total * 100, Decimal("100")))
+
+
+def _op_semanas(fecha: date, n: int = ONEPAGE_SEMANAS) -> List[date]:
+    """Lunes de las últimas `n` semanas, la última es la del reporte."""
+    lunes = fecha - timedelta(days=fecha.weekday())
+    return [lunes - timedelta(weeks=i) for i in range(n - 1, -1, -1)]
+
+
+def _op_fila(nombre: str, nivel: int, ini: Optional[date], fin: Optional[date], plan_en, real_hoy: float,
+             regs: list, importe: Decimal, atraso: int, semanas: List[date], fecha: date) -> dict:
+    """Una fila del cronograma. `plan_en(d)` = % programado a la fecha d; `regs` = [(fecha ISO, importe ganado)].
+    Las semanas pasadas se reconstruyen con los registros de avance; si hay avance pero ningún
+    registro fechado, la historia queda en blanco (no se inventa)."""
+    celdas: List[Optional[str]] = []
+    hay_historia = bool(regs) or real_hoy <= 0
+    for i, lunes in enumerate(semanas):
+        corte = min(lunes + timedelta(days=6), fecha)
+        if i == len(semanas) - 1:
+            real = real_hoy
+        elif not hay_historia or importe <= 0:
+            celdas.append(None)
+            continue
+        else:
+            real = float(min(sum((v for f, v in regs if f <= corte.isoformat()), start=Decimal("0")) / importe * 100, Decimal("100")))
+        if ini and corte < ini and real <= 0:
+            celdas.append(None)
+            continue
+        estado = _op_estado(plan_en(corte), real, fin, corte)
+        celdas.append(None if estado == "no_iniciada" else estado)
+    plan = plan_en(fecha)
+    return {"nombre": nombre, "nivel": nivel, "inicio": ini, "fin": fin, "plan": plan, "real": real_hoy,
+            "dif": None if plan is None else plan - real_hoy, "atraso": atraso,
+            "estado": _op_estado(plan, real_hoy, fin, fecha), "celdas": celdas}
+
+
+def _op_cronograma(data: dict, fecha: date, max_filas: int = ONEPAGE_MAX_FILAS) -> Optional[dict]:
+    """Frentes y conceptos de Dirac con plan, real y semáforo semanal. Si no caben todos, van
+    todos los frentes y, de los conceptos, primero los más atrasados."""
+    semanas = _op_semanas(fecha)
+    bloques: List[tuple] = []  # (fila del frente, [filas de sus conceptos])
+    todos_regs: list = []
+    for f in data.get("frentes") or []:
+        conceptos, regs_f, inis, fines = [], [], [], []
+        pesos: list = []  # (importe, inicio, fin) para el programado de un frente sin programa propio
+        atraso_f = 0
+        for k in f.get("conceptos") or []:
+            if k.get("cancelado"):
+                continue
+            ini, fin = _ix_fecha_iso(k.get("fecha_inicio")), _ix_fecha_iso(k.get("fecha_fin"))
+            pu, cant = _dd(k.get("pu")), _dd(k.get("cantidad"))
+            importe = pu * cant
+            regs, hecho = [], Decimal("0")
+            for r in (k.get("avance_fisico") or {}).get("registros") or []:
+                q, cuando = r.get("cantidad_confirmada"), str(r.get("fecha_hora") or "")[:10]
+                if q is None or not cuando:
+                    continue
+                regs.append((cuando, _dd(q) * pu))
+                if cuando <= fecha.isoformat():
+                    hecho += _dd(q)
+            ee = k.get("estado_ejecucion") or {}
+            real = 100.0 if ee.get("estatus") == "terminado" or k.get("cerrado") else (float(min(hecho / cant * 100, Decimal("100"))) if cant > 0 else 0.0)
+            atraso = int(ee.get("dias_atraso") or 0)
+            atraso_f = max(atraso_f, atraso)
+            regs_f += regs
+            pesos.append((importe, ini, fin))
+            inis += [ini] if ini else []
+            fines += [fin] if fin else []
+            nombre = str(k.get("descripcion") or k.get("concepto") or k.get("inciso") or "Concepto").strip()
+            conceptos.append(_op_fila(nombre, 1, ini, fin, lambda c, a=ini, b=fin: _op_lineal(a, b, c), real, regs,
+                                      importe, atraso, semanas, fecha))
+        t = f.get("totales") or {}
+        importe_f = _dd(t.get("importe"))
+        if t.get("porcentaje_avance_fisico") is not None:
+            real_f = float(_dd(t["porcentaje_avance_fisico"]))
+        else:
+            real_f = float(_dd(t.get("importe_ejecutado")) / importe_f * 100) if importe_f > 0 else 0.0
+        ini_f = min(inis) if inis else _ix_fecha_iso(f.get("fecha_inicio"))
+        fin_f = max(fines) if fines else _ix_fecha_iso(f.get("fecha_fin"))
+        puntos = _dirac_programa_vigente({"avance_programado_del_contrato": f.get("avance_programado") or []})["avance_programado_del_contrato"]
+
+        def plan_frente(corte, puntos=puntos, total=importe_f, pesos=pesos, a=ini_f, b=fin_f):
+            v = _op_programado(puntos, total, corte)
+            if v is not None:
+                return v
+            con_fecha = [(imp, _op_lineal(i, j, corte)) for imp, i, j in pesos]
+            con_fecha = [(imp, p) for imp, p in con_fecha if p is not None and imp > 0]
+            if con_fecha:
+                return sum(float(imp) * p for imp, p in con_fecha) / float(sum(imp for imp, _p in con_fecha))
+            return _op_lineal(a, b, corte)
+
+        todos_regs += regs_f
+        nombre = str(f.get("descripcion") or f"Frente {f.get('frente', '')}").strip()
+        bloques.append((_op_fila(nombre, 0, ini_f, fin_f, plan_frente, real_f, regs_f, importe_f, atraso_f, semanas, fecha), conceptos))
+    if not bloques:
+        return None
+
+    total_conceptos = sum(len(c) for _f, c in bloques)
+    if len(bloques) + total_conceptos <= max_filas:
+        elegidos = {id(k) for _f, cs in bloques for k in cs}
+    else:
+        # Primero los atrasados; los lugares que sobren, con los que están en curso.
+        orden = sorted((k for _f, cs in bloques for k in cs), key=lambda k: (
+            k["estado"] not in ("peligro", "inquietante", "adecuado"), not 0 < k["real"] < 100, -k["atraso"], -(k["dif"] or 0)))
+        elegidos = {id(k) for k in orden[:max(0, max_filas - len(bloques))]}
+    filas: list = []
+    for i, (frente, conceptos) in enumerate(bloques[:max_filas], 1):
+        filas.append({**frente, "num": str(i)})
+        for j, k in enumerate(conceptos, 1):
+            if id(k) in elegidos:
+                filas.append({**k, "num": f"{i}.{j}"})
+
+    tot = data.get("totales") or {}
+    total = _dd(tot.get("importe"))
+    total_fila = None
+    if total > 0:
+        c = data.get("contrato") or {}
+        total_fila = _op_fila(
+            "AVANCE TOTAL DEL CONTRATO", 0, _ix_fecha_iso(c.get("fecha_inicio")), _ix_fecha_iso(c.get("fecha_final")),
+            lambda corte: _op_programado(data.get("avance_programado_del_contrato"), total, corte),
+            float(_dd(tot.get("importe_ejecutado")) / total * 100), todos_regs, total, 0, semanas, fecha)
+    return {"semanas": semanas, "filas": filas, "total": total_fila,
+            "frentes_omitidos": max(0, len(bloques) - max_filas),
+            "conceptos_omitidos": total_conceptos - sum(1 for f in filas if f["nivel"] == 1)}
+
+
+def _op_dinero(data: dict, fecha: date) -> Optional[dict]:
+    """Dinero del contrato según Dirac. Importes sin IVA salvo `liquido_por_cobrar` (alcance líquido)."""
+    tot = data.get("totales") or {}
+    total = _dd(tot.get("importe"))
+    if total <= 0:
+        return None
+    ejecutado = _dd(tot.get("importe_ejecutado"))
+    ests = [e for e in data.get("estimaciones") or []
+            if _ix_fecha_iso(e.get("fecha_fin")) is None or _ix_fecha_iso(e.get("fecha_fin")) <= fecha]
+    suma = lambda lista, k="importe": sum((_dd(e.get(k)) for e in lista), start=Decimal("0"))  # noqa: E731
+    impagas = [e for e in ests if not e.get("pagado")]
+    sin_autorizar = [e for e in impagas if "autorizar" in str(e.get("estatus") or "").lower()]
+    estimado = suma(ests)
+
+    def pct(v) -> Optional[float]:
+        return None if v is None else float(_dd(v))
+
+    frentes = []
+    for f in data.get("frentes") or []:
+        t = f.get("totales") or {}
+        imp, eje = _dd(t.get("importe")), _dd(t.get("importe_ejecutado"))
+        frentes.append({"nombre": str(f.get("descripcion") or f"Frente {f.get('frente', '')}").strip(),
+                        "importe": float(imp), "ejecutado": float(eje), "por_ejecutar": float(max(imp - eje, Decimal("0"))),
+                        "fisico": pct(t.get("porcentaje_avance_fisico")), "financiero": pct(t.get("porcentaje_avance_financiero"))})
+    if len(frentes) > ONEPAGE_MAX_FRENTES_DINERO:
+        resto = frentes[ONEPAGE_MAX_FRENTES_DINERO - 1:]
+        frentes = frentes[:ONEPAGE_MAX_FRENTES_DINERO - 1] + [{
+            "nombre": f"Otros {len(resto)} frentes", "fisico": None, "financiero": None,
+            **{k: sum(r[k] for r in resto) for k in ("importe", "ejecutado", "por_ejecutar")}}]
+    c = data.get("contrato") or {}
+    return {
+        "id_contrato": str(c.get("id_contrato") or ""), "contratista": str(c.get("contratista") or ""),
+        "frentes": frentes,
+        "total": {"importe": float(total), "ejecutado": float(ejecutado), "por_ejecutar": float(max(total - ejecutado, Decimal("0"))),
+                  "fisico": pct(tot.get("porcentaje_avance_fisico")), "financiero": pct(tot.get("porcentaje_avance_financiero"))},
+        "anticipo": float(_dd(c["anticipo"])) if c.get("anticipo") else None,
+        "estimaciones": len(ests), "estimado": float(estimado), "pagado": float(suma([e for e in ests if e.get("pagado")])),
+        "por_pagar": float(suma(impagas)), "liquido_por_cobrar": float(sum(
+            (_dd(e.get("alcance_liquido") if e.get("alcance_liquido") is not None else e.get("importe")) for e in impagas), start=Decimal("0"))),
+        "sin_autorizar": float(suma(sin_autorizar)), "n_sin_autorizar": len(sin_autorizar),
+        "sin_estimar": float(max(ejecutado - estimado, Decimal("0"))),
+    }
+
+
+async def _reporte_dir_onepage(pid: str, project: dict, fecha: date) -> Optional[dict]:
+    """Cronograma y dinero de la portada. None si el proyecto no está conectado a Dirac."""
+    data = await _dirac_supervision(pid, project)
+    if not data:
+        return None
+    return {"cronograma": _op_cronograma(data, fecha), "dinero": _op_dinero(data, fecha),
+            "desactualizado": bool(data.get("_desactualizado"))}
+
+
+async def _reporte_dir_jornales(pid: str, fecha: date) -> List[Optional[float]]:
+    """Personas reportadas por semana (suma de cada día) en las mismas semanas del cronograma.
+    None = semana sin ninguna captura."""
+    matrices: dict = {}
+    out: List[Optional[float]] = []
+    for lunes in _op_semanas(fecha):
+        total = 0
+        for i in range(7):
+            d = lunes + timedelta(days=i)
+            if d > fecha:
+                break
+            if (d.year, d.month) not in matrices:
+                matrices[(d.year, d.month)] = await _ft_matriz_mensual(pid, d.year, d.month)
+            total += sum(v.get(d.day) or 0 for v in matrices[(d.year, d.month)].get("personal", {}).values())
+        out.append(total or None)
+    return out
+
+
 async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
     """Reúne todo lo del día. Cada sección falla por separado: un dato que no llega no tumba el PDF."""
     iso = fecha.isoformat()
@@ -8854,6 +9097,8 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
     datos["pendientes"] = await seccion("pendientes", pendientes())
     datos["fuerza"] = await seccion("personal y equipo", fuerza())
     datos["clima"] = await seccion("clima", clima())
+    datos["onepage"] = await seccion("cronograma y dinero", _reporte_dir_onepage(pid, project, fecha))
+    datos["jornales"] = await seccion("jornales por semana", _reporte_dir_jornales(pid, fecha))
     return datos
 
 
@@ -8877,18 +9122,22 @@ def _reporte_dir_pendientes(ys: list) -> list:
 
 
 def _reporte_dir_pdf(d: dict) -> bytes:
-    """PDF A4 vertical con el resumen del día. Bloqueante (reportlab/PIL): llamar con asyncio.to_thread."""
-    from reportlab.lib.pagesizes import A4
+    """PDF del día: portada "one page" en A3 horizontal y detalle en A4 vertical.
+    Bloqueante (reportlab/PIL): llamar con asyncio.to_thread."""
+    from reportlab.lib.pagesizes import A3, A4, landscape
     from reportlab.lib.units import cm
     from reportlab.lib.colors import HexColor, white
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.utils import ImageReader
-    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, Image, KeepTogether, CondPageBreak, PageBreak
+    from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Frame, Image, KeepInFrame, KeepTogether, NextPageTemplate,
+                                    PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle)
     from xml.sax.saxutils import escape
 
     AZUL, GRIS, LINEA = HexColor("#1F3864"), HexColor("#555555"), HexColor("#9A9A9A")
     CABECERA = HexColor("#E7E6E6")
     W = A4[0] - 4 * cm
+    PORTADA = landscape(A3)
+    WP, HP = PORTADA[0] - 2 * cm, PORTADA[1] - 2.3 * cm  # área útil de la portada
     base = ParagraphStyle("b", fontName="Times-Roman", fontSize=10, leading=13, textColor=HexColor("#111111"))
     chico = ParagraphStyle("c", parent=base, fontSize=8.5, leading=11, textColor=GRIS)
     negrita = ParagraphStyle("n", parent=base, fontName="Times-Bold")
@@ -8914,13 +9163,13 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     def vacio(texto):
         return Paragraph(f"<i>{escape(texto)}</i>", chico)
 
-    def curva_dibujo(cv):
+    def curva_dibujo(cv, ancho=None, alto=None):
         """Curva S vectorial: título fuera de la gráfica, ejes con etiquetas espaciadas y leyenda abajo."""
         from reportlab.graphics.shapes import Drawing, Line, PolyLine, String, Rect
-        alto = 6.4 * cm
-        dib = Drawing(W, alto)
+        ancho, alto = ancho or W, alto or 6.4 * cm
+        dib = Drawing(ancho, alto)
         izq, der, abajo, arriba = 34, 14, 40, 10
-        pw, ph = W - izq - der, alto - abajo - arriba
+        pw, ph = ancho - izq - der, alto - abajo - arriba
         etq, series, corte = cv["etiquetas"], cv["series"], cv.get("corte")
         n = len(etq)
         px = (lambda i: izq + (pw * i / (n - 1) if n > 1 else pw / 2))
@@ -8930,7 +9179,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             if 0 < v < 100:
                 dib.add(Line(izq, py(v), izq + pw, py(v), strokeColor=HexColor("#D0D0D0"), strokeWidth=0.4))
             dib.add(String(izq - 4, py(v) - 2.5, f"{v}%", fontName="Times-Roman", fontSize=8, textAnchor="end", fillColor=GRIS))
-        paso = max(1, -(-n // 8))
+        paso = max(1, -(-n // max(4, min(8, int(pw // 45)))))
         for i in range(0, n, paso):
             dib.add(Line(px(i), abajo, px(i), abajo - 3, strokeColor=LINEA, strokeWidth=0.6))
             dib.add(String(px(i), abajo - 12, etq[i], fontName="Times-Roman", fontSize=8, textAnchor="middle", fillColor=GRIS))
@@ -8957,10 +9206,10 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             x += 36 + len(nombre) * 4.2
         return dib
 
-    def linea_dibujo(titulo, dias, valores, color):
+    def linea_dibujo(titulo, dias, valores, color, ancho=None):
         """Línea suavizada por día. Un día sin captura se marca "s/d" y corta la línea (no es cero)."""
         from reportlab.graphics.shapes import Drawing, Line, String, Rect, Circle, Path
-        ancho, alto = W / 2 - 6, 4.8 * cm
+        ancho, alto = ancho or W / 2 - 6, 4.8 * cm
         dib = Drawing(ancho, alto)
         izq, abajo, arriba = 2, 24, 26
         pw, ph = ancho - 2 * izq, alto - abajo - arriba
@@ -9015,36 +9264,222 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         dib.add(String(izq, 3, nota, fontName="Times-Italic", fontSize=7, fillColor=GRIS))
         return dib
 
-    def pagina_resumen():
-        """Página 1: indicadores, tendencias y curva S (Dirac)."""
-        out = []
+    def tendencias(ancho):
+        fz = d["fuerza"]
+        lado = Table([[linea_dibujo("Personal en obra", fz["dias"], fz["serie_personal"], "#1F3864", ancho / 2 - 6),
+                       linea_dibujo("Equipo y maquinaria", fz["dias"], fz["serie_equipo"], "#C55A11", ancho / 2 - 6)]], colWidths=[ancho / 2] * 2)
+        lado.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+        return lado
+
+    # --- Portada "one page" -------------------------------------------------
+    mini = ParagraphStyle("mi", parent=base, fontSize=7, leading=8.4)
+    mini_c = ParagraphStyle("mic", parent=mini, alignment=1, textColor=white, fontName="Times-Bold")
+    COLOR_ESTADO = {clave: HexColor(color) for clave, _t, color in ONEPAGE_ESTADOS}
+
+    def recorta(texto, ancho, fuente="Times-Roman", tam=7):
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        texto = " ".join(str(texto).split())
+        if stringWidth(texto, fuente, tam) <= ancho:
+            return texto
+        while texto and stringWidth(texto + "…", fuente, tam) > ancho:
+            texto = texto[:-1]
+        return texto.rstrip() + "…"
+
+    def banda(texto, ancho):
+        t = Table([[Paragraph(escape(texto).upper(), mini_c)]], colWidths=[ancho])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), AZUL), ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 2.5)]))
+        return t
+
+    def compacta(filas, anchos, extra=()):
+        t = Table(filas, colWidths=anchos)
+        t.setStyle(TableStyle([
+            ("FONT", (0, 0), (-1, -1), "Times-Roman", 7, 8.4), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("GRID", (0, 0), (-1, -1), 0.3, HexColor("#BFBFBF")), ("LEFTPADDING", (0, 0), (-1, -1), 2.5),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 2.5), ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.6),
+            *extra]))
+        return t
+
+    def encabezado_portada():
+        logo = None
+        try:
+            logo = _resolve_export_logo_bytes(d.get("logo_b64"), d.get("marca") or "dirac")
+        except Exception:  # noqa: BLE001
+            logo = None
+        celda_logo = ""
+        if logo:
+            try:
+                iw, ih = ImageReader(io.BytesIO(logo)).getSize()
+                alto_l = 1.35 * cm
+                ancho_l = min(alto_l * iw / ih, 4.6 * cm)
+                celda_logo = Image(io.BytesIO(logo), width=ancho_l, height=ancho_l * ih / iw)
+            except Exception:  # noqa: BLE001
+                celda_logo = ""
+        centro = ParagraphStyle("ct", parent=base, alignment=1)
+        titulo = [
+            Paragraph("REPORTE DIARIO DE AVANCE", ParagraphStyle("t", parent=centro, fontName="Times-Bold", fontSize=15, leading=18, textColor=AZUL)),
+            Paragraph(escape(d["proyecto"]), ParagraphStyle("p", parent=centro, fontName="Times-Bold", fontSize=11, leading=14)),
+            Paragraph(escape(_fecha_larga_dir(d["fecha"]).capitalize()), ParagraphStyle("f", parent=centro, fontSize=10, leading=12.5)),
+        ]
+        der = ParagraphStyle("der", parent=base, alignment=2, fontSize=9, leading=12)
+        derecha = [Paragraph("Supervisión de obra · Documento interno", der)]
         av = d.get("avance") or {}
         sem = {"verde": ("#047857", "EN TIEMPO"), "amarillo": ("#B45309", "ATENCIÓN"), "rojo": ("#B91C1C", "EN RIESGO")}.get(av.get("semaforo") or "")
         if sem:
             spi = f" · SPI {float(av['spi']):.2f}" if av.get("spi") not in (None, "") else ""
-            out.append(Paragraph(f'Estado del proyecto (Dirac): <font color="{sem[0]}"><b>{sem[1]}</b></font>{spi}',
-                                 ParagraphStyle("sem", parent=base, alignment=1)))
+            derecha.append(Paragraph(f'Estado del proyecto (Dirac): <font color="{sem[0]}"><b>{sem[1]}</b></font>{spi}', der))
+        din = (d.get("onepage") or {}).get("dinero")
+        if din and din["id_contrato"]:
+            derecha.append(Paragraph(escape(recorta(f"Contrato {din['id_contrato']} · {din['contratista']}", WP * 0.27, tam=9)), der))
+        t = Table([[celda_logo, titulo, derecha]], colWidths=[WP * 0.2, WP * 0.52, WP * 0.28])
+        t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                               ("LINEBELOW", (0, 0), (-1, 0), 1.2, AZUL), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        return t
+
+    def tira_indicadores():
         cifras = _reporte_dir_indicadores(d)
-        if cifras:
-            st_t = ParagraphStyle("kt", parent=chico, alignment=1)
-            st_v = ParagraphStyle("kv", parent=negrita, alignment=1, fontSize=18, leading=22, textColor=AZUL)
-            celdas = [[Paragraph(escape(t), st_t), Paragraph(escape(v), st_v), Paragraph(escape(n), st_t)] for t, v, n in cifras]
-            filas = [celdas[i:i + 3] for i in range(0, len(celdas), 3)]
-            filas[-1] += [""] * (3 - len(filas[-1]))
-            t = Table(filas, colWidths=[W / 3] * 3)
-            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                                   ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
-            out += [Spacer(1, 6), t]
+        if not cifras:
+            return []
+        st_t = ParagraphStyle("kt", parent=chico, alignment=1, fontSize=8, leading=9.5)
+        st_v = ParagraphStyle("kv", parent=negrita, alignment=1, fontSize=15, leading=17, textColor=AZUL)
+        celdas = [[Paragraph(escape(t), st_t), Paragraph(escape(v), st_v), Paragraph(escape(n), st_t)] for t, v, n in cifras]
+        t = Table([celdas], colWidths=[WP / len(celdas)] * len(celdas))
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                               ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 3)]))
+        return [Spacer(1, 5), t]
+
+    def cronograma(cr):
+        semanas = cr["semanas"]
+        fijos = [26, 232, 44, 44]
+        finales = [36, 36, 36, 40]
+        n_sem = len(semanas)
+        w_sem = (WP - sum(fijos) - sum(finales)) / n_sem
+        anchos = fijos + [w_sem] * n_sem + finales
+        c0, c1 = 4, 4 + n_sem  # primera columna de semanas y de totales
+        filas = [["N°", "Frente / concepto", "Inicio", "Fin",
+                  *[f"S{s.isocalendar()[1]}\n{s.day:02d}/{s.month:02d}" for s in semanas],
+                  "Plan", "Real", "Dif.", "Días\natraso"]]
+        est = [("BACKGROUND", (0, 0), (-1, 0), AZUL), ("TEXTCOLOR", (0, 0), (-1, 0), white),
+               ("FONT", (0, 0), (-1, 0), "Times-Bold", 7, 8), ("ALIGN", (2, 0), (-1, -1), "CENTER")]
+        fecha_c = lambda x: x.strftime("%d/%m/%y") if x else "—"  # noqa: E731
+        pct = lambda v: "—" if v is None else f"{v:.0f}%"  # noqa: E731
+
+        def agrega(fila, es_total=False):
+            i = len(filas)
+            fuente = "Times-Bold" if fila["nivel"] == 0 else "Times-Roman"
+            sangria = "      " if fila["nivel"] else ""
+            nombre = recorta(fila["nombre"], fijos[1] - 8 - 12 * fila["nivel"], fuente)
+            dif = "—" if fila["dif"] is None else f"{round(fila['dif']) + 0:+d}"
+            filas.append([fila.get("num", ""), sangria + nombre, fecha_c(fila["inicio"]), fecha_c(fila["fin"]),
+                          *[""] * n_sem, pct(fila["plan"]), pct(fila["real"]), dif,
+                          str(fila["atraso"]) if fila["atraso"] > 0 else ""])
+            if fila["nivel"] == 0:
+                est.extend([("FONT", (0, i), (-1, i), "Times-Bold", 7, 8.4),
+                            ("BACKGROUND", (0, i), (3, i), HexColor("#D9E1F2"))])
+            for j, estado in enumerate(fila["celdas"]):
+                if estado:
+                    est.append(("BACKGROUND", (c0 + j, i), (c0 + j, i), COLOR_ESTADO[estado]))
+            if fila["estado"]:
+                est.append(("BACKGROUND", (c1 + 3, i), (c1 + 3, i), COLOR_ESTADO[fila["estado"]]))
+                if fila["estado"] not in ("inquietante", "adecuado"):
+                    est.append(("TEXTCOLOR", (c1 + 3, i), (c1 + 3, i), white))
+            if es_total:
+                est.append(("LINEABOVE", (0, i), (-1, i), 1, AZUL))
+
+        for fila in cr["filas"]:
+            agrega(fila)
+        if cr["total"]:
+            agrega(cr["total"], es_total=True)
+        jornales = d.get("jornales")
+        if jornales and any(v is not None for v in jornales):
+            i = len(filas)
+            filas.append(["", "Fuerza de trabajo (jornales reportados)", "", "",
+                          *["s/d" if v is None else f"{v:,.0f}" for v in jornales], "", "", "", ""])
+            est.extend([("BACKGROUND", (0, i), (-1, i), CABECERA), ("SPAN", (1, i), (3, i))])
+        out = [Spacer(1, 6), banda("Cronograma por semana · avance según Dirac", WP), compacta(filas, anchos, est)]
+        leyenda = [f'<font name="ZapfDingbats" color="{color}">n</font> {escape(texto)}' for _c, texto, color in ONEPAGE_ESTADOS]
+        notas = "Dif. = plan − real, en puntos. Plan del total y de cada frente: programa de Dirac; el de cada concepto se reparte de forma lineal entre su inicio y su fin."
+        if cr["conceptos_omitidos"]:
+            notas += f" No caben {cr['conceptos_omitidos']} concepto(s): se muestran primero los más atrasados."
+        if cr["frentes_omitidos"]:
+            notas += f" Faltan {cr['frentes_omitidos']} frente(s)."
+        out.append(Paragraph("&nbsp;&nbsp;&nbsp;&nbsp;".join(leyenda) + "<br/>" + escape(notas), mini))
+        return out
+
+    def dinero_por_frente(din, ancho):
+        pesos = lambda v: f"${v:,.0f}"  # noqa: E731
+        pct = lambda v: "—" if v is None else f"{v:.1f}%"  # noqa: E731
+        anchos = [a * ancho for a in (0.31, 0.16, 0.16, 0.16, 0.105, 0.105)]
+        filas = [["Frente", "Contrato", "Ejecutado", "Por ejecutar", "Av. físico", "Av. financ."]]
+        for f in din["frentes"] + [{"nombre": "TOTAL", **din["total"]}]:
+            filas.append([recorta(f["nombre"], anchos[0] - 6), pesos(f["importe"]), pesos(f["ejecutado"]), pesos(f["por_ejecutar"]),
+                          pct(f["fisico"]), pct(f["financiero"])])
+        ultima = len(filas) - 1
+        return [banda("Dinero por frente (Dirac, sin IVA)", ancho), compacta(filas, anchos, [
+            ("BACKGROUND", (0, 0), (-1, 0), CABECERA), ("FONT", (0, 0), (-1, 0), "Times-Bold", 7, 8.4),
+            ("FONT", (0, ultima), (-1, ultima), "Times-Bold", 7, 8.4), ("ALIGN", (1, 0), (-1, -1), "RIGHT")])]
+
+    def resumen_financiero(din, ancho):
+        pesos = lambda v: f"${v:,.0f}"  # noqa: E731
+        filas = [["Importe del contrato", pesos(din["total"]["importe"])]]
+        if din["anticipo"] is not None:
+            filas.append(["Anticipo", pesos(din["anticipo"])])
+        filas += [["Obra ejecutada", pesos(din["total"]["ejecutado"])],
+                  [f"Estimado ({din['estimaciones']} estimaciones)", pesos(din["estimado"])],
+                  ["Pagado", pesos(din["pagado"])],
+                  ["Estimado por pagar", pesos(din["por_pagar"])],
+                  [f"   de ello sin autorizar ({din['n_sin_autorizar']})", pesos(din["sin_autorizar"])],
+                  ["Ejecutado sin estimar", pesos(din["sin_estimar"])],
+                  ["Por ejecutar", pesos(din["total"]["por_ejecutar"])],
+                  ["Líquido por cobrar (alcance líquido)", pesos(din["liquido_por_cobrar"])]]
+        return [banda("Resumen financiero (Dirac)", ancho), compacta(filas, [ancho * 0.6, ancho * 0.4], [("ALIGN", (1, 0), (1, -1), "RIGHT")])]
+
+    def restricciones(ancho, maximo):
+        av = d.get("avance") or {}
+        pend = d.get("pendientes") or {}
+        alertas = [a for a in av.get("alertas") or [] if a.get("nivel") in ("rojo", "amarillo")]
+        lista = pend.get("lista") or []
+        lineas = []
+        for a in alertas[:maximo // 2 if lista else maximo]:
+            color = "#B91C1C" if a["nivel"] == "rojo" else "#B45309"
+            lineas.append(f'<font color="{color}"><b>•</b></font> {escape(recorta(a.get("texto") or "", ancho - 14))}')
+        for r in lista[:maximo - len(lineas)]:
+            lineas.append(f"• {escape(recorta(r['titulo'], ancho - 14))}")
+        resto = len(alertas) + pend.get("abiertos", 0) - len(lineas)
+        if resto > 0:
+            lineas.append(f"<i>…y {resto} más en el detalle o en la app.</i>")
+        if not lineas:
+            lineas = ["<i>Sin alertas ni pendientes abiertos.</i>"]
+        return [banda("Restricciones / problemas / escalamientos", ancho)] + [Paragraph(x, mini) for x in lineas]
+
+    def pagina_resumen():
+        op = d.get("onepage") or {}
+        cr, din = op.get("cronograma"), op.get("dinero")
+        av = d.get("avance") or {}
         fz = d.get("fuerza")
-        if fz and fz.get("dias"):
-            lado = Table([[linea_dibujo("Personal en obra", fz["dias"], fz["serie_personal"], "#1F3864"),
-                           linea_dibujo("Equipo y maquinaria", fz["dias"], fz["serie_equipo"], "#C55A11")]], colWidths=[W / 2] * 2)
-            lado.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
-            out += [sec("Tendencia de personal y equipo"), lado]
+        out = [encabezado_portada(), *tira_indicadores()]
+        if cr:
+            out += cronograma(cr)
+        else:
+            if fz and fz.get("dias"):
+                out += [Spacer(1, 8), banda("Tendencia de personal y equipo", WP), Spacer(1, 4), tendencias(WP)]
+            motivo = ("Dirac no tiene frentes capturados para este proyecto." if d.get("onepage")
+                      else "Cronograma y dinero no disponibles: sin datos de Dirac para este proyecto.")
+            out += [Spacer(1, 6), vacio(motivo)]
+        columnas, anchos = [], []
+        if din:
+            columnas += [dinero_por_frente(din, WP * 0.44 - 8), resumen_financiero(din, WP * 0.21 - 8)]
+            anchos += [WP * 0.44, WP * 0.21]
+        w_der = WP - sum(anchos)
+        derecha = restricciones(w_der, 8)
         if av.get("curva"):
-            out += [sec("Curva S acumulada (% del contrato) · Dirac"), curva_dibujo(av["curva"]),
-                    Paragraph("En la curva, el real son las estimaciones acumuladas (no cambia día con día); la cifra de arriba es el importe ejecutado según Dirac.",
-                              ParagraphStyle("pie_c", parent=chico, alignment=1))]
+            derecha = [banda("Curva S acumulada (% del contrato) · Dirac", w_der), curva_dibujo(av["curva"], w_der, 4.4 * cm),
+                       Paragraph("Real = estimaciones acumuladas.", mini), Spacer(1, 4)] + derecha
+        columnas.append(derecha)
+        anchos.append(w_der)
+        abajo = Table([columnas], colWidths=anchos)
+        abajo.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                                   ("RIGHTPADDING", (0, 0), (-2, -1), 8), ("RIGHTPADDING", (-1, 0), (-1, -1), 0)]))
+        out += [Spacer(1, 7), abajo]
         avisos = []
         cob = d.get("cobertura")
         if cob and cob["sin_reporte"]:
@@ -9052,43 +9487,15 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             avisos.append("Sin reporte hoy: " + ", ".join(faltan[:8]) + (f" y {len(faltan) - 8} más" if len(faltan) > 8 else "") + ".")
         if fz and fz.get("posibles_dobles"):
             avisos.append("Posible conteo doble (mismo equipo sumado de 2 o más reportes): " + ", ".join(fz["posibles_dobles"][:6]) + ".")
+        if op.get("desactualizado"):
+            avisos.append("Dirac no respondió: se usan los últimos datos recibidos.")
         corte = datetime.now(timezone.utc).astimezone(MX_TZ)
         avisos.append(f"Generado el {corte:%d/%m/%Y} a las {corte:%H:%M}; lo capturado después no está incluido. s/d = sin dato.")
-        out.append(Spacer(1, 6))
-        out += [Paragraph(escape(a), chico) for a in avisos]
+        out += [Spacer(1, 4), Paragraph(escape("  ".join(avisos)), mini)]
         return out
 
-    story = []
-    logo = None
-    try:
-        logo = _resolve_export_logo_bytes(d.get("logo_b64"), d.get("marca") or "dirac")
-    except Exception:  # noqa: BLE001
-        logo = None
-    celda_logo = ""
-    if logo:
-        try:
-            ir = ImageReader(io.BytesIO(logo))
-            iw, ih = ir.getSize()
-            alto_l = 1.5 * cm
-            ancho_l = min(alto_l * iw / ih, 4.6 * cm)
-            celda_logo = Image(io.BytesIO(logo), width=ancho_l, height=ancho_l * ih / iw)
-        except Exception:  # noqa: BLE001
-            celda_logo = ""
-    st_emp = ParagraphStyle("emp", parent=base, fontName="Times-Bold", fontSize=12, leading=15, alignment=2, textColor=AZUL)
-    st_doc = ParagraphStyle("doc", parent=base, fontSize=9, leading=12, alignment=2, textColor=GRIS)
-    enc = Table([[celda_logo, [Paragraph("Supervisión de obra", st_emp), Paragraph("Documento interno", st_doc)]]], colWidths=[W * 0.45, W * 0.55])
-    enc.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                             ("LINEBELOW", (0, 0), (-1, 0), 1.2, AZUL), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
-    centro = ParagraphStyle("ct", parent=base, alignment=1)
-    story += [enc, Spacer(1, 10),
-              Paragraph("REPORTE DIARIO DE AVANCE", ParagraphStyle("t", parent=centro, fontName="Times-Bold", fontSize=15, leading=19, textColor=AZUL)),
-              Spacer(1, 3),
-              Paragraph(escape(d["proyecto"]), ParagraphStyle("p", parent=centro, fontSize=10.5, leading=13)),
-              Spacer(1, 3),
-              Paragraph(escape(_fecha_larga_dir(d["fecha"]).capitalize()), ParagraphStyle("f", parent=centro, fontName="Times-Bold", fontSize=10.5, leading=13)),
-              Spacer(1, 4)]
-    story += pagina_resumen()
-    story.append(PageBreak())
+    # La portada se encoge si hace falta: nunca pasa a una segunda hoja.
+    story = [KeepInFrame(WP, HP, pagina_resumen(), mode="shrink"), NextPageTemplate("detalle"), PageBreak()]
 
     # --- Avance ---
     story += [CondPageBreak(3.5 * cm), sec("1. Avance del proyecto")]
@@ -9182,6 +9589,8 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     # --- Personal y equipo en obra ---
     story += [CondPageBreak(3.5 * cm), sec("5. Personal y equipo en obra")]
     fz = d.get("fuerza")
+    if fz and fz.get("dias") and (d.get("onepage") or {}).get("cronograma"):
+        story += [tendencias(W), Spacer(1, 4)]  # sin cronograma ya van en la portada
     if fz and (fz["personal"] or fz["equipo"] or fz["supervision"]["total"]):
         n_pers = sum(q for _, q in fz["personal"])
         n_eq = sum(q for _, q in fz["equipo"])
@@ -9258,19 +9667,29 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         story += [Spacer(1, 8), Paragraph("Algunas secciones no se pudieron generar: " + ", ".join(d["errores"]) + ".", chico)]
 
     def pie(canvas, doc):
+        ancho = canvas._pagesize[0]
+        margen = 1 * cm if doc.page == 1 else 2 * cm
+        y = 0.6 * cm if doc.page == 1 else 1 * cm
         canvas.saveState()
         canvas.setStrokeColor(LINEA)
         canvas.setLineWidth(0.5)
-        canvas.line(2 * cm, 1.45 * cm, A4[0] - 2 * cm, 1.45 * cm)
+        canvas.line(margen, y + 0.45 * cm, ancho - margen, y + 0.45 * cm)
         canvas.setFont("Times-Roman", 8.5)
         canvas.setFillColor(GRIS)
-        canvas.drawString(2 * cm, 1 * cm, "Documento interno · Dirac · Reporte diario de avance")
-        canvas.drawRightString(A4[0] - 2 * cm, 1 * cm, f"Página {doc.page}")
+        canvas.drawString(margen, y, "Documento interno · Dirac · Reporte diario de avance")
+        canvas.drawRightString(ancho - margen, y, f"Página {doc.page}")
         canvas.restoreState()
 
     buf = io.BytesIO()
-    SimpleDocTemplate(buf, pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm, topMargin=1.5 * cm, bottomMargin=2 * cm,
-                      title=f"Reporte diario {d['fecha'].isoformat()}").build(story, onFirstPage=pie, onLaterPages=pie)
+    sin_relleno = {"leftPadding": 0, "rightPadding": 0, "topPadding": 0, "bottomPadding": 0}
+    doc = BaseDocTemplate(buf, pagesize=PORTADA, title=f"Reporte diario {d['fecha'].isoformat()}")
+    doc.addPageTemplates([
+        PageTemplate(id="portada", pagesize=PORTADA, onPageEnd=pie,
+                     frames=[Frame(1 * cm, 1.3 * cm, WP, HP, **sin_relleno)]),
+        PageTemplate(id="detalle", pagesize=A4, onPageEnd=pie,
+                     frames=[Frame(2 * cm, 2 * cm, W, A4[1] - 3.5 * cm, **sin_relleno)]),
+    ])
+    doc.build(story)
     return buf.getvalue()
 
 
