@@ -248,6 +248,23 @@ def test_personal_y_equipo_salen_completos_aunque_ocupen_varias_paginas(n_puesto
     assert "…y " not in "".join(p.get_text() for p in list(doc)[1:])
 
 
+def test_actividades_solo_los_resumenes_de_la_ia():
+    import pymupdf
+
+    items = [
+        {"ia_resumen": True, "area_name": "Calidad", "texto": "Estación 1: Cimbrado de trabe\nColado de muros"},
+        {"ia_resumen": False, "area_name": "Obra Civil", "node_name": "Estación 2", "texto": "Actividad suelta del reporte"},
+        {"ia_resumen": True, "area_name": "Calidad", "texto": "Resumen editado sin ubicación"},
+    ]
+    acts = server._reporte_dir_actividades(items)
+    assert acts == [{"frente": "Calidad", "ubicacion": "Estación 1", "vinetas": ["Cimbrado de trabe", "Colado de muros"]},
+                    {"frente": "Calidad", "ubicacion": "", "vinetas": ["Resumen editado sin ubicación"]}]
+    d = _datos(_AVANCE)
+    d["actividades"] = acts
+    texto = "".join(p.get_text() for p in pymupdf.open(stream=server._reporte_dir_pdf(d), filetype="pdf"))
+    assert "• Colado de muros" in texto and "Actividad suelta" not in texto and texto.count("CALIDAD\n") == 1
+
+
 def test_destinos_whatsapp():
     assert server._reporte_dir_destino_whatsapp("+52 1 55 1234-5678") == "5215512345678"
     assert server._reporte_dir_destino_whatsapp("120363430765044545@g.us") == "120363430765044545@g.us"

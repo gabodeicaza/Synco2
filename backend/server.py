@@ -9289,6 +9289,23 @@ async def _reporte_dir_jornales(pid: str, fecha: date) -> List[Optional[float]]:
     return out
 
 
+def _reporte_dir_actividades(items: list) -> list:
+    """Solo los resúmenes de la IA (con las ediciones hechas a mano en Generales); las actividades
+    sueltas de cada reporte no van. El texto guardado es "Ubicación: viñeta\\nviñeta…"."""
+    out = []
+    for i in items:
+        texto = (i.get("texto") or "").strip()
+        if not (i.get("ia_resumen") and texto):
+            continue
+        primera, *resto = texto.split("\n")
+        ubicacion, sep, inicio = primera.partition(": ")
+        if not sep:
+            ubicacion, inicio = "", primera
+        vinetas = [v.strip() for v in [inicio, *resto] if v.strip()]
+        out.append({"frente": i.get("area_name") or "General", "ubicacion": ubicacion.strip(), "vinetas": vinetas})
+    return out
+
+
 async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
     """Reúne todo lo del día. Cada sección falla por separado: un dato que no llega no tumba el PDF."""
     iso = fecha.isoformat()
@@ -9334,10 +9351,8 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
         }
 
     async def actividades() -> list:
-        items = _quitar_emoji_deep(await _actividades_generales_core(
-            pid, None, {"$gte": ini, "$lte": fin}, _REPORTE_DIR_SISTEMA, incluir_ocultas=False, ia_inicio_dentro=True))
-        return [{"frente": i.get("node_name") or i.get("area_name") or "General", "texto": (i.get("texto") or "").strip()}
-                for i in items if (i.get("texto") or "").strip()]
+        return _reporte_dir_actividades(_quitar_emoji_deep(await _actividades_generales_core(
+            pid, None, {"$gte": ini, "$lte": fin}, _REPORTE_DIR_SISTEMA, incluir_ocultas=False, ia_inicio_dentro=True)))
 
     async def pendientes() -> dict:
         abiertos = await db.pendientes_generales.find({"project_id": pid, "resuelto": {"$ne": True}}).to_list(length=1000)
@@ -9856,21 +9871,16 @@ def _reporte_dir_pdf(d: dict) -> bytes:
     if acts:
         por_frente: dict = {}
         for a in acts:
-            por_frente.setdefault(a["frente"], []).append(a["texto"])
-        total = 0
-        for frente, textos in por_frente.items():
-            bloque = [Paragraph(escape(frente), negrita)]
-            for t in textos:
-                if total >= 40:
-                    break
-                bloque.append(Paragraph(f"• {escape(t[:400])}", base))
-                total += 1
-            story.append(KeepTogether(bloque))
-            if total >= 40:
-                story.append(Paragraph(f"…y {len(acts) - total} actividad(es) más en la app.", chico))
-                break
+            por_frente.setdefault(a["frente"], []).append(a)
+        for frente, resumenes in por_frente.items():
+            encabezado = [Paragraph(escape(frente).upper(), ParagraphStyle("ar", parent=negrita, textColor=AZUL, spaceBefore=4))]
+            for a in resumenes:
+                bloque = encabezado + ([Paragraph(escape(a["ubicacion"]), negrita)] if a["ubicacion"] else [])
+                bloque += [Paragraph(f"• {escape(v)}", base) for v in a["vinetas"]]
+                story.append(KeepTogether(bloque))
+                encabezado = []  # el área va una sola vez, junto a su primera ubicación
     else:
-        story.append(vacio("Sin actividades registradas hoy."))
+        story.append(vacio("Sin resumen de actividades generado por la IA para hoy."))
 
     # --- Personal y equipo en obra ---
     story += [CondPageBreak(3.5 * cm), sec("5. Personal y equipo en obra")]
