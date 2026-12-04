@@ -9006,7 +9006,7 @@ def _reporte_dir_indicadores(d: dict) -> list:
     av = d.get("avance") or {}
     if av.get("real_pct") is not None:
         dif = av["real_pct"] - av["prog_pct"]
-        out.append(("Avance real (Dirac)", f"{av['real_pct']:.1f}%", f"programado {av['prog_pct']:.1f}% ({dif:+.1f} pts)"))
+        out.append(("Avance supervisión (Dirac)", f"{av['real_pct']:.1f}%", f"programado {av['prog_pct']:.1f}% ({dif:+.1f} pts)"))
     fz = d.get("fuerza") or {}
     for titulo, clave in (("Personal en obra", "personal"), ("Equipo y maquinaria", "equipo")):
         serie = fz.get("serie_" + clave) or []
@@ -9036,7 +9036,7 @@ def _reporte_dir_texto(d: dict) -> str:
 
 
 # --- Portada "one page": cronograma semaforizado y dinero, ambos SOLO desde Dirac ---------
-ONEPAGE_SEMANAS = 16
+ONEPAGE_MESES = 12
 ONEPAGE_MAX_FILAS = 28
 ONEPAGE_MAX_FRENTES_DINERO = 14
 # Mismos estados y colores que la leyenda del one page en Excel. "Dif" = plan − real (puntos).
@@ -9084,22 +9084,35 @@ def _op_programado(puntos: list, total: Decimal, corte: date) -> Optional[float]
     return float(min(acum / total * 100, Decimal("100")))
 
 
-def _op_semanas(fecha: date, n: int = ONEPAGE_SEMANAS) -> List[date]:
-    """Lunes de las últimas `n` semanas, la última es la del reporte."""
-    lunes = fecha - timedelta(days=fecha.weekday())
-    return [lunes - timedelta(weeks=i) for i in range(n - 1, -1, -1)]
+def _op_programa_completo(puntos: list, total: Decimal) -> bool:
+    """¿El programa propio de un frente sirve? Solo si sus puntos suman el importe del frente
+    (±0.5%). Uno vacío o a medias daba 0% de plan con los conceptos a la mitad."""
+    if total <= 0:
+        return False
+    suma = sum((_dd(p.get("importe")) for p in puntos or [] if p.get("fecha")), start=Decimal("0"))
+    return abs(suma - total) <= total * Decimal("0.005")
+
+
+def _op_meses(fecha: date, n: int = ONEPAGE_MESES) -> List[date]:
+    """Día 1 de los últimos `n` meses, el último es el del reporte."""
+    base = fecha.year * 12 + fecha.month - 1
+    return [date((base - i) // 12, (base - i) % 12 + 1, 1) for i in range(n - 1, -1, -1)]
+
+
+def _op_fin_de_mes(mes: date) -> date:
+    return date(mes.year + (mes.month == 12), mes.month % 12 + 1, 1) - timedelta(days=1)
 
 
 def _op_fila(nombre: str, nivel: int, ini: Optional[date], fin: Optional[date], plan_en, real_hoy: float,
-             regs: list, importe: Decimal, atraso: int, semanas: List[date], fecha: date) -> dict:
+             regs: list, importe: Decimal, atraso: int, meses: List[date], fecha: date) -> dict:
     """Una fila del cronograma. `plan_en(d)` = % programado a la fecha d; `regs` = [(fecha ISO, importe ganado)].
-    Las semanas pasadas se reconstruyen con los registros de avance; si hay avance pero ningún
+    Los meses pasados se reconstruyen con los registros de avance; si hay avance pero ningún
     registro fechado, la historia queda en blanco (no se inventa)."""
     celdas: List[Optional[str]] = []
     hay_historia = bool(regs) or real_hoy <= 0
-    for i, lunes in enumerate(semanas):
-        corte = min(lunes + timedelta(days=6), fecha)
-        if i == len(semanas) - 1:
+    for i, mes in enumerate(meses):
+        corte = min(_op_fin_de_mes(mes), fecha)
+        if i == len(meses) - 1:
             real = real_hoy
         elif not hay_historia or importe <= 0:
             celdas.append(None)
@@ -9118,9 +9131,9 @@ def _op_fila(nombre: str, nivel: int, ini: Optional[date], fin: Optional[date], 
 
 
 def _op_cronograma(data: dict, fecha: date, max_filas: int = ONEPAGE_MAX_FILAS) -> Optional[dict]:
-    """Frentes y conceptos de Dirac con plan, real y semáforo semanal. Si no caben todos, van
+    """Frentes y conceptos de Dirac con plan, real y semáforo mensual. Si no caben todos, van
     todos los frentes y, de los conceptos, primero los más atrasados."""
-    semanas = _op_semanas(fecha)
+    meses = _op_meses(fecha)
     bloques: List[tuple] = []  # (fila del frente, [filas de sus conceptos])
     todos_regs: list = []
     for f in data.get("frentes") or []:
@@ -9151,7 +9164,7 @@ def _op_cronograma(data: dict, fecha: date, max_filas: int = ONEPAGE_MAX_FILAS) 
             fines += [fin] if fin else []
             nombre = str(k.get("descripcion") or k.get("concepto") or k.get("inciso") or "Concepto").strip()
             conceptos.append(_op_fila(nombre, 1, ini, fin, lambda c, a=ini, b=fin: _op_lineal(a, b, c), real, regs,
-                                      importe, atraso, semanas, fecha))
+                                      importe, atraso, meses, fecha))
         t = f.get("totales") or {}
         importe_f = _dd(t.get("importe"))
         if t.get("porcentaje_avance_fisico") is not None:
@@ -9162,19 +9175,22 @@ def _op_cronograma(data: dict, fecha: date, max_filas: int = ONEPAGE_MAX_FILAS) 
         fin_f = max(fines) if fines else _ix_fecha_iso(f.get("fecha_fin"))
         puntos = _dirac_programa_vigente({"avance_programado_del_contrato": f.get("avance_programado") or []})["avance_programado_del_contrato"]
 
-        def plan_frente(corte, puntos=puntos, total=importe_f, pesos=pesos, a=ini_f, b=fin_f):
-            v = _op_programado(puntos, total, corte)
-            if v is not None:
-                return v
+        def plan_conceptos(corte, pesos=pesos, a=ini_f, b=fin_f):
             con_fecha = [(imp, _op_lineal(i, j, corte)) for imp, i, j in pesos]
             con_fecha = [(imp, p) for imp, p in con_fecha if p is not None and imp > 0]
             if con_fecha:
                 return sum(float(imp) * p for imp, p in con_fecha) / float(sum(imp for imp, _p in con_fecha))
             return _op_lineal(a, b, corte)
 
+        plan_frente = plan_conceptos
+        if _op_programa_completo(puntos, importe_f) and (
+                _op_programado(puntos, importe_f, fecha) > 0 or not plan_conceptos(fecha)):
+            def plan_frente(corte, puntos=puntos, total=importe_f):
+                return _op_programado(puntos, total, corte)
+
         todos_regs += regs_f
         nombre = str(f.get("descripcion") or f"Frente {f.get('frente', '')}").strip()
-        bloques.append((_op_fila(nombre, 0, ini_f, fin_f, plan_frente, real_f, regs_f, importe_f, atraso_f, semanas, fecha), conceptos))
+        bloques.append((_op_fila(nombre, 0, ini_f, fin_f, plan_frente, real_f, regs_f, importe_f, atraso_f, meses, fecha), conceptos))
     if not bloques:
         return None
 
@@ -9199,10 +9215,10 @@ def _op_cronograma(data: dict, fecha: date, max_filas: int = ONEPAGE_MAX_FILAS) 
     if total > 0:
         c = data.get("contrato") or {}
         total_fila = _op_fila(
-            "AVANCE TOTAL DEL CONTRATO", 0, _ix_fecha_iso(c.get("fecha_inicio")), _ix_fecha_iso(c.get("fecha_final")),
+            "AVANCE TOTAL DEL CONTRATO DE SUPERVISIÓN", 0, _ix_fecha_iso(c.get("fecha_inicio")), _ix_fecha_iso(c.get("fecha_final")),
             lambda corte: _op_programado(data.get("avance_programado_del_contrato"), total, corte),
-            float(_dd(tot.get("importe_ejecutado")) / total * 100), todos_regs, total, 0, semanas, fecha)
-    return {"semanas": semanas, "filas": filas, "total": total_fila,
+            float(_dd(tot.get("importe_ejecutado")) / total * 100), todos_regs, total, 0, meses, fecha)
+    return {"meses": meses, "filas": filas, "total": total_fila,
             "frentes_omitidos": max(0, len(bloques) - max_filas),
             "conceptos_omitidos": total_conceptos - sum(1 for f in filas if f["nivel"] == 1)}
 
@@ -9261,19 +9277,13 @@ async def _reporte_dir_onepage(pid: str, project: dict, fecha: date) -> Optional
 
 
 async def _reporte_dir_jornales(pid: str, fecha: date) -> List[Optional[float]]:
-    """Personas reportadas por semana (suma de cada día) en las mismas semanas del cronograma.
-    None = semana sin ninguna captura."""
-    matrices: dict = {}
+    """Personas reportadas por mes (suma de cada día) en los mismos meses del cronograma.
+    None = mes sin ninguna captura."""
     out: List[Optional[float]] = []
-    for lunes in _op_semanas(fecha):
-        total = 0
-        for i in range(7):
-            d = lunes + timedelta(days=i)
-            if d > fecha:
-                break
-            if (d.year, d.month) not in matrices:
-                matrices[(d.year, d.month)] = await _ft_matriz_mensual(pid, d.year, d.month)
-            total += sum(v.get(d.day) or 0 for v in matrices[(d.year, d.month)].get("personal", {}).values())
+    for mes in _op_meses(fecha):
+        matriz = await _ft_matriz_mensual(pid, mes.year, mes.month)
+        ultimo = min(_op_fin_de_mes(mes), fecha).day
+        total = sum(v.get(dia) or 0 for v in matriz.get("personal", {}).values() for dia in range(1, ultimo + 1))
         out.append(total or None)
     return out
 
@@ -9371,7 +9381,7 @@ async def _reporte_dir_datos(pid: str, project: dict, fecha: date) -> dict:
     datos["fuerza"] = await seccion("personal y equipo", fuerza())
     datos["clima"] = await seccion("clima", clima())
     datos["onepage"] = await seccion("cronograma y dinero", _reporte_dir_onepage(pid, project, fecha))
-    datos["jornales"] = await seccion("jornales por semana", _reporte_dir_jornales(pid, fecha))
+    datos["jornales"] = await seccion("jornales por mes", _reporte_dir_jornales(pid, fecha))
     return datos
 
 
@@ -9602,7 +9612,9 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             derecha.append(Paragraph(f'Estado del proyecto (Dirac): <font color="{sem[0]}"><b>{sem[1]}</b></font>{spi}', der))
         din = (d.get("onepage") or {}).get("dinero")
         if din and din["id_contrato"]:
-            derecha.append(Paragraph(escape(recorta(f"Contrato {din['id_contrato']} · {din['contratista']}", WP * 0.27, tam=9)), der))
+            derecha.append(Paragraph(escape(recorta(f"Contrato de supervisión {din['id_contrato']}", WP * 0.27, tam=9)), der))
+            if din["contratista"]:
+                derecha.append(Paragraph(escape(recorta(din["contratista"], WP * 0.27, tam=9)), der))
         t = Table([[celda_logo, titulo, derecha]], colWidths=[WP * 0.2, WP * 0.52, WP * 0.28])
         t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                                ("LINEBELOW", (0, 0), (-1, 0), 1.2, AZUL), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
@@ -9621,15 +9633,15 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         return [Spacer(1, 5), t]
 
     def cronograma(cr):
-        semanas = cr["semanas"]
+        meses = cr["meses"]
         fijos = [26, 232, 44, 44]
         finales = [36, 36, 36, 40]
-        n_sem = len(semanas)
-        w_sem = (WP - sum(fijos) - sum(finales)) / n_sem
-        anchos = fijos + [w_sem] * n_sem + finales
-        c0, c1 = 4, 4 + n_sem  # primera columna de semanas y de totales
+        n_mes = len(meses)
+        w_mes = (WP - sum(fijos) - sum(finales)) / n_mes
+        anchos = fijos + [w_mes] * n_mes + finales
+        c0, c1 = 4, 4 + n_mes  # primera columna de meses y de totales
         filas = [["N°", "Frente / concepto", "Inicio", "Fin",
-                  *[f"S{s.isocalendar()[1]}\n{s.day:02d}/{s.month:02d}" for s in semanas],
+                  *[f"{_RD_MESES[m.month - 1][:3].capitalize()}\n{m.year}" for m in meses],
                   "Plan", "Real", "Dif.", "Días\natraso"]]
         est = [("BACKGROUND", (0, 0), (-1, 0), AZUL), ("TEXTCOLOR", (0, 0), (-1, 0), white),
                ("FONT", (0, 0), (-1, 0), "Times-Bold", 7, 8), ("ALIGN", (2, 0), (-1, -1), "CENTER")]
@@ -9643,7 +9655,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             nombre = recorta(fila["nombre"], fijos[1] - 8 - 12 * fila["nivel"], fuente)
             dif = "—" if fila["dif"] is None else f"{round(fila['dif']) + 0:+d}"
             filas.append([fila.get("num", ""), sangria + nombre, fecha_c(fila["inicio"]), fecha_c(fila["fin"]),
-                          *[""] * n_sem, pct(fila["plan"]), pct(fila["real"]), dif,
+                          *[""] * n_mes, pct(fila["plan"]), pct(fila["real"]), dif,
                           str(fila["atraso"]) if fila["atraso"] > 0 else ""])
             if fila["nivel"] == 0:
                 est.extend([("FONT", (0, i), (-1, i), "Times-Bold", 7, 8.4),
@@ -9668,9 +9680,9 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             filas.append(["", "Fuerza de trabajo (jornales reportados)", "", "",
                           *["s/d" if v is None else f"{v:,.0f}" for v in jornales], "", "", "", ""])
             est.extend([("BACKGROUND", (0, i), (-1, i), CABECERA), ("SPAN", (1, i), (3, i))])
-        out = [Spacer(1, 6), banda("Cronograma por semana · avance según Dirac", WP), compacta(filas, anchos, est)]
+        out = [Spacer(1, 6), banda("Cronograma por mes · contrato de supervisión (Dirac)", WP), compacta(filas, anchos, est)]
         leyenda = [f'<font name="ZapfDingbats" color="{color}">n</font> {escape(texto)}' for _c, texto, color in ONEPAGE_ESTADOS]
-        notas = "Dif. = plan − real, en puntos. Plan del total y de cada frente: programa de Dirac; el de cada concepto se reparte de forma lineal entre su inicio y su fin."
+        notas = "Dif. = plan − real, en puntos. Plan del total: programa de Dirac. Plan de cada frente: su programa si viene completo; si no, el de sus conceptos, que se reparte de forma lineal entre su inicio y su fin."
         if cr["conceptos_omitidos"]:
             notas += f" No caben {cr['conceptos_omitidos']} concepto(s): se muestran primero los más atrasados."
         if cr["frentes_omitidos"]:
@@ -9687,7 +9699,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
             filas.append([recorta(f["nombre"], anchos[0] - 6), pesos(f["importe"]), pesos(f["ejecutado"]), pesos(f["por_ejecutar"]),
                           pct(f["fisico"]), pct(f["financiero"])])
         ultima = len(filas) - 1
-        return [banda("Dinero por frente (Dirac, sin IVA)", ancho), compacta(filas, anchos, [
+        return [banda("Contrato de supervisión · dinero por frente (Dirac, sin IVA)", ancho), compacta(filas, anchos, [
             ("BACKGROUND", (0, 0), (-1, 0), CABECERA), ("FONT", (0, 0), (-1, 0), "Times-Bold", 7, 8.4),
             ("FONT", (0, ultima), (-1, ultima), "Times-Bold", 7, 8.4), ("ALIGN", (1, 0), (-1, -1), "RIGHT")])]
 
@@ -9696,7 +9708,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         filas = [["Importe del contrato", pesos(din["total"]["importe"])]]
         if din["anticipo"] is not None:
             filas.append(["Anticipo", pesos(din["anticipo"])])
-        filas += [["Obra ejecutada", pesos(din["total"]["ejecutado"])],
+        filas += [["Ejecutado", pesos(din["total"]["ejecutado"])],
                   [f"Estimado ({din['estimaciones']} estimaciones)", pesos(din["estimado"])],
                   ["Pagado", pesos(din["pagado"])],
                   ["Estimado por pagar", pesos(din["por_pagar"])],
@@ -9704,7 +9716,7 @@ def _reporte_dir_pdf(d: dict) -> bytes:
                   ["Ejecutado sin estimar", pesos(din["sin_estimar"])],
                   ["Por ejecutar", pesos(din["total"]["por_ejecutar"])],
                   ["Líquido por cobrar (alcance líquido)", pesos(din["liquido_por_cobrar"])]]
-        return [banda("Resumen financiero (Dirac)", ancho), compacta(filas, [ancho * 0.6, ancho * 0.4], [("ALIGN", (1, 0), (1, -1), "RIGHT")])]
+        return [banda("Resumen financiero · supervisión", ancho), compacta(filas, [ancho * 0.6, ancho * 0.4], [("ALIGN", (1, 0), (1, -1), "RIGHT")])]
 
     def restricciones(ancho, maximo):
         av = d.get("avance") or {}

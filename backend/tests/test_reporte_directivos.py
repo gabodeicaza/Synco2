@@ -151,12 +151,12 @@ def test_cronograma_desde_dirac():
     assert [f["num"] for f in cr["filas"]] == ["1", "1.1", "1.2", "2", "2.1", "2.2", "3", "3.1", "3.2"]
     k = cr["filas"][1]
     assert k["real"] == pytest.approx(60.0) and k["plan"] == 100.0 and k["estado"] == "peligro" and k["atraso"] == 27
-    assert len(k["celdas"]) == server.ONEPAGE_SEMANAS and k["celdas"][-1] == "peligro"
-    assert k["celdas"][0] == "peligro"  # en agosto ya había iniciado y aún sin avance
+    assert len(k["celdas"]) == server.ONEPAGE_MESES and k["celdas"][-1] == "peligro"
+    assert k["celdas"][0] is None  # en diciembre de 2025 aún no iniciaba
     tarde = _dirac(1, 1)
     tarde["frentes"][0]["conceptos"][0].update(fecha_inicio="2026-11-02", avance_fisico={"registros": []},
                                                estado_ejecucion={"estatus": "pendiente"})
-    assert server._op_cronograma(tarde, HOY)["filas"][1]["celdas"][0] is None  # semana previa a su inicio
+    assert server._op_cronograma(tarde, HOY)["filas"][1]["celdas"][0] is None  # mes previo a su inicio
     assert cr["total"]["plan"] == pytest.approx(60.0) and cr["total"]["real"] == pytest.approx(60.0)
 
 
@@ -175,6 +175,33 @@ def test_cronograma_grande_deja_los_frentes_y_los_conceptos_mas_atrasados():
     assert any(f["atraso"] == 27 for f in cr["filas"] if f["nivel"] == 1)
 
 
+@pytest.mark.parametrize("programa", [
+    [],
+    [{"fecha": "2027-02-28", "importe": "0"}],
+    [{"fecha": "2026-09-30", "importe": "1000"}],  # a medias
+    [{"fecha": "2027-02-28", "importe": "200000"}],  # completo pero todo al final
+])
+def test_plan_del_frente_sale_de_sus_conceptos_si_el_programa_no_sirve(programa):
+    data = _dirac(1, 2)
+    data["frentes"][0]["avance_programado"] = programa
+    frente, a, b = server._op_cronograma(data, HOY)["filas"]
+    assert frente["plan"] == pytest.approx((a["plan"] + b["plan"]) / 2) and frente["plan"] > 50
+
+
+def test_plan_del_frente_usa_su_programa_cuando_viene_completo():
+    data = _dirac(1, 2)
+    data["frentes"][0]["avance_programado"] = [{"fecha": "2026-10-31", "importe": "50000"},
+                                               {"fecha": "2027-02-28", "importe": "150000"}]
+    assert server._op_cronograma(data, HOY)["filas"][0]["plan"] == 25.0
+
+
+def test_historial_por_mes():
+    meses = server._op_meses(date(2026, 2, 10))
+    assert (len(meses), meses[0], meses[-1]) == (12, date(2025, 3, 1), date(2026, 2, 1))
+    celdas = server._op_cronograma(_dirac(), HOY)["filas"][1]["celdas"]
+    assert celdas[:8] == [None] * 8 and celdas[8] == "peligro"  # inicia en agosto de 2026
+
+
 def test_dinero_desde_dirac_ignora_estimaciones_posteriores():
     din = server._op_dinero(_dirac(), HOY)
     assert (din["estimaciones"], din["estimado"], din["pagado"], din["por_pagar"]) == (2, 150000, 100000, 50000)
@@ -190,13 +217,13 @@ def test_la_portada_one_page_cabe_en_una_hoja_horizontal(frentes, conceptos):
     d = _datos(_AVANCE)
     data = _dirac(frentes, conceptos)
     d["onepage"] = {"cronograma": server._op_cronograma(data, HOY), "dinero": server._op_dinero(data, HOY), "desactualizado": False}
-    d["jornales"] = [None] + [700 + 10 * i for i in range(server.ONEPAGE_SEMANAS - 1)]
+    d["jornales"] = [None] + [700 + 10 * i for i in range(server.ONEPAGE_MESES - 1)]
     d["pendientes"] = {"abiertos": 20, "resueltos_hoy": 0, "lista": [{"titulo": "Liberar frente " * 12, "contrato": "obra"}] * 8}
     d["avance"] = {**_AVANCE, "alertas": [{"nivel": "rojo", "texto": "Concepto con atraso " * 10}] * 6}
     doc = pymupdf.open(stream=server._reporte_dir_pdf(d), filetype="pdf")
     p1 = doc[0].get_text()
     assert doc[0].rect.width > doc[0].rect.height and doc[1].rect.width < doc[1].rect.height
-    for texto in ("CRONOGRAMA", "DINERO POR FRENTE", "RESUMEN FINANCIERO", "RESTRICCIONES", "Generado el"):
+    for texto in ("CRONOGRAMA POR MES", "DINERO POR FRENTE", "RESUMEN FINANCIERO", "Contrato de supervisión", "RESTRICCIONES", "Generado el"):
         assert texto in p1
     assert "1. AVANCE DEL PROYECTO" in doc[1].get_text()
 
