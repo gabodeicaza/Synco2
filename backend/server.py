@@ -9882,22 +9882,28 @@ def _reporte_dir_pdf(d: dict) -> bytes:
         n_eq = sum(q for _, q in fz["equipo"])
         story.append(Paragraph(f"<b>Personal en obra:</b> {n_pers:g} · <b>Equipo y maquinaria:</b> {n_eq:g} unidad(es).", base))
 
-        def lista(titulo, filas):
-            rows = [[P(titulo, negrita), P("Cant.", negrita)]] + [[P(n), P(f"{q:g}")] for n, q in filas[:15]]
-            if len(filas) > 15:
-                rows.append([P(f"…y {len(filas) - 15} más", chico), P("")])
-            t = Table(rows, colWidths=[W * 0.36, W * 0.1], repeatRows=1)
-            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, LINEA), ("BACKGROUND", (0, 0), (-1, 0), CABECERA),
-                                   ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
-            return t
-
         if fz["personal"] or fz["equipo"]:
-            story.append(Spacer(1, 3))
-            lado = Table([[lista("Personal por puesto", fz["personal"]) if fz["personal"] else vacio("Sin personal reportado."),
-                           lista("Equipo y maquinaria", fz["equipo"]) if fz["equipo"] else vacio("Sin equipo reportado.")]],
-                         colWidths=[W * 0.5, W * 0.5])
-            lado.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
-            story.append(lado)
+            # Van TODOS los puestos y equipos, en una sola tabla de dos bloques lado a lado: cada
+            # renglón es una fila propia, así la tabla puede seguir en las páginas que haga falta.
+            bloques = [("Personal por puesto", fz["personal"], "Sin personal reportado."),
+                       ("Equipo y maquinaria", fz["equipo"], "Sin equipo reportado.")]
+            n_filas = max(1, len(fz["personal"]), len(fz["equipo"]))
+            rows = [[P(bloques[0][0], negrita), P("Cant.", negrita), "", P(bloques[1][0], negrita), P("Cant.", negrita)]]
+            for i in range(n_filas):
+                fila = []
+                for _titulo, filas, sin in bloques:
+                    if i < len(filas):
+                        fila += [P(filas[i][0]), P(f"{filas[i][1]:g}")]
+                    else:
+                        fila += [vacio(sin) if i == 0 else "", ""]
+                rows.append(fila[:2] + [""] + fila[2:])
+            est = [("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]
+            for col, (_titulo, filas, _sin) in zip((0, 3), bloques):
+                fin = max(1, len(filas))
+                est += [("GRID", (col, 0), (col + 1, fin), 0.4, LINEA), ("BACKGROUND", (col, 0), (col + 1, 0), CABECERA)]
+            t = Table(rows, colWidths=[W * a for a in (0.38, 0.09, 0.06, 0.38, 0.09)], repeatRows=1)
+            t.setStyle(TableStyle(est))
+            story += [Spacer(1, 3), t]
         else:
             story.append(vacio("Sin personal ni equipo reportado hoy en obra."))
         sv = fz["supervision"]

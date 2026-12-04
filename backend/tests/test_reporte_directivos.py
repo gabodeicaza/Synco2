@@ -234,6 +234,20 @@ def test_la_portada_one_page_cabe_en_una_hoja_horizontal(frentes, conceptos):
     assert "1. AVANCE DEL PROYECTO" in doc[1].get_text()
 
 
+@pytest.mark.parametrize("n_puestos,n_equipos", [(24, 15), (150, 3), (0, 90)])
+def test_personal_y_equipo_salen_completos_aunque_ocupen_varias_paginas(n_puestos, n_equipos):
+    import pymupdf
+
+    d = _datos(_AVANCE)
+    d["fuerza"]["personal"] = [(f"Puesto-{i:03d}", 1) for i in range(n_puestos)]
+    d["fuerza"]["equipo"] = [(f"Equipo-{i:03d}", 2) for i in range(n_equipos)]
+    doc = pymupdf.open(stream=server._reporte_dir_pdf(d), filetype="pdf")
+    texto = "".join(p.get_text() for p in doc)
+    assert all(f"Puesto-{i:03d}" in texto for i in range(n_puestos))
+    assert all(f"Equipo-{i:03d}" in texto for i in range(n_equipos))
+    assert "…y " not in "".join(p.get_text() for p in list(doc)[1:])
+
+
 def test_destinos_whatsapp():
     assert server._reporte_dir_destino_whatsapp("+52 1 55 1234-5678") == "5215512345678"
     assert server._reporte_dir_destino_whatsapp("120363430765044545@g.us") == "120363430765044545@g.us"
