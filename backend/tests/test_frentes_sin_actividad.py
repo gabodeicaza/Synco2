@@ -53,6 +53,16 @@ async def _sembrar(db, con_reportes: bool):
         })
 
 
+def _textos(slide):
+    """Textos de cajas y de celdas de tablas nativas."""
+    for sh in slide.shapes:
+        if sh.has_text_frame:
+            yield sh.text_frame.text
+        elif sh.has_table:
+            for fila in sh.table.rows:
+                yield from (c.text for c in fila.cells)
+
+
 def _slides(con_reportes: bool):
     from mongomock_motor import AsyncMongoMockClient
     db = AsyncMongoMockClient()["t"]
@@ -70,7 +80,7 @@ def _slides(con_reportes: bool):
         server.db = old
     from pptx import Presentation
     prs = Presentation(io.BytesIO(data))
-    return ["\n".join(sh.text_frame.text for sh in s.shapes if sh.has_text_frame) for s in prs.slides]
+    return ["\n".join(_textos(s)) for s in prs.slides]
 
 
 def _idx(slides, *fragmentos):
@@ -108,7 +118,8 @@ def test_sin_ningun_reporte_no_se_imprimen_diapositivas_de_sin_actividad():
 def test_recursos_generales_de_la_obra_con_subtitulos_y_sin_el_titulo_anterior():
     slides = _slides(con_reportes=True)
     (i,) = _idx(slides, "RECURSOS GENERALES DE LA OBRA", "FRENTE")
-    assert "FUERZA DE TRABAJO" in slides[i] and "MAQUINARIA Y EQUIPO" in slides[i]
+    (j,) = _idx(slides, "RECURSOS GENERALES DE LA OBRA", "ESTACIÓN", "Sin equipo")
+    assert "FUERZA DE TRABAJO" in slides[i] and "MAQUINARIA Y EQUIPO" in slides[j] and j == i + 1
     assert not any("RESUMEN POR FRENTE" in t for t in slides)
     indice = slides[1]
     assert "Recursos generales de la obra" in indice and "Resumen por frente" not in indice

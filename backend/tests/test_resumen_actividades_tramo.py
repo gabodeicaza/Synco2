@@ -398,10 +398,11 @@ def test_pptx_vuelo_lidar_de_estacion_lleva_el_icono_de_estacion():
     finally:
         server.db = old_db
     prs = Presentation(io.BytesIO(data))
-    lidar = [s for s in prs.slides if any(sh.has_text_frame and sh.text_frame.text == "Estación Dos" for sh in s.shapes)]
+    lidar = [s for s in prs.slides
+             if any(sh.has_text_frame and sh.text_frame.text == "VUELO DRON" for sh in s.shapes)]
     assert len(lidar) == 1, "debe haber una diapositiva de Vuelo LiDAR para la estación"
     fotos = [sh for sh in lidar[0].shapes if sh.shape_type == 13 and sh.name.startswith("Picture")]
     # icono de estación + las dos fotos
     assert len(fotos) >= 3
     iconos = [sh for sh in fotos if sh.width / sh.height > 1.8]  # el pictograma es ancho (~2:1)
-    assert len(iconos) == 1 and iconos[0].width >= 2.5 * 360000, "el icono de estación debe verse grande (≥ 2.5 cm)"
+    assert len(iconos) == 1 and iconos[0].width >= 2.0 * 360000, "el icono de estación con el tamaño del informe de referencia"

@@ -109,7 +109,7 @@ def test_portadilla_pdf_dice_el_area_real_para_un_subcoordinador():
 def test_portadilla_pptx_dice_el_area_real_para_un_subcoordinador():
     from pptx import Presentation
     prs = Presentation(io.BytesIO(_exportar("pptx", SUB, 3)))
-    textos = ["\n".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides]
+    textos = ["\n".join(_textos(sl)) for sl in prs.slides]
     assert any(t.strip().upper() == "SEGURIDAD" for t in textos)
     assert not any("OBRA CIVIL" in t for t in textos)
 
@@ -147,13 +147,23 @@ def test_pdf_intertramo_sin_texto_encimado_y_con_letra_grande(n_postes):
         assert "más…" in paginas[0].get_text()
 
 
+def _textos(slide):
+    """Textos de cajas y de celdas de tablas nativas."""
+    for sh in slide.shapes:
+        if sh.has_text_frame:
+            yield sh.text_frame.text
+        elif sh.has_table:
+            for fila in sh.table.rows:
+                yield from (c.text for c in fila.cells)
+
+
 def test_pptx_intertramo_filas_crecen_y_nada_se_sale_de_la_diapositiva():
     from pptx import Presentation
     prs = Presentation(io.BytesIO(_exportar("pptx", SUB, 10)))
     fuera = [(i + 1, sh.name) for i, sl in enumerate(prs.slides) for sh in sl.shapes
              if sh.top is not None and sh.top + sh.height > prs.slide_height + 5_000]
     assert not fuera
-    textos = ["\n".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides]
+    textos = ["\n".join(_textos(sl)) for sl in prs.slides]
     pagina = next(t for t in textos if "ACTIVIDAD EN POSTES" in t.upper())
     # con 10 postes los estatus largos se abrevian a una línea; ninguno se recorta con "+N más"
     assert "Cambio tray." in pagina and "más…" not in pagina
@@ -162,6 +172,6 @@ def test_pptx_intertramo_filas_crecen_y_nada_se_sale_de_la_diapositiva():
 def test_pptx_intertramo_con_pocos_postes_usa_el_texto_completo():
     from pptx import Presentation
     prs = Presentation(io.BytesIO(_exportar("pptx", SUB, 4)))
-    textos = ["\n".join(sh.text_frame.text for sh in sl.shapes if sh.has_text_frame) for sl in prs.slides]
+    textos = ["\n".join(_textos(sl)) for sl in prs.slides]
     pagina = next(t for t in textos if "ACTIVIDAD EN POSTES" in t.upper())
     assert LARGO in pagina and "Cambio tray." not in pagina

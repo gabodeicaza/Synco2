@@ -1324,6 +1324,254 @@ _ICONOS_B64 = {
     ),
 }
 _ICONO_RGB = (0x9C, 0x20, 0x48)  # guinda institucional de los pictogramas
+# Pictogramas tomados de los informes de referencia (máscaras en gris).
+_ICONOS_B64.update({
+    "ref_estacion": (
+        "iVBORw0KGgoAAAANSUhEUgAAAUAAAACYCAAAAACw4W+AAAAHvUlEQVR42u2dy4scVRTGv3OrqrunZ5xJJpm8hiS+UKMExZiNAWOI"
+        "imh0oVkouFBx4R/gTkFFRRERH7hwF0QUBd9GJZqlKIQgGl+IRhLyEB3zEDLTfavqHhfVdau6eh5V3enHDOdsuvub+nq6fn3r1u2+"
+        "X92mQ5DqpIiFQUflCkBpgX0tJQg6PIQbtxwKi0LlkBzC57EFMh0/UDVCI3/PN711kqM2yMzMmvfYg1kqV7vbw5qZme1JRJFgKTB4"
+        "UdmTCJiEYDujvwQgy+kkfyWwZBwoA2kBKAAFoJQAFIACUABKCUABKAAFoJQAFIBYfLNy5DhGZpJzl2MoA9APZV6zQIXwmwASVm0u"
+        "B3mcZnh4Sc/e0Zkgz9SGW18FajoggxknH/oLlnjb0n6uuaFwyG2zR+NwaU8+Oe1OL+UGucQn77ggBjmnyjiwz+PAoChxFZ/I010G"
+        "p07NigCYdMtuUQbOlWQNQpaAZW/HPY8UO0ed3b0zdADgjbMug50HSwCYfv8oHh6qc7dsNkQfHy7Hb01D+eSPWGH1QIUJTH9+ULWu"
+        "ndcYqL2/VRJXVuEHqkxgOvL+kHXtuNZAff5rynXjFgP1xS9WMfePMIHp+LuxpM7dsNVAffljhVNpqy3bjQKYXv6j0t029ThrZja8"
+        "Onp4hg2zz2+ltniFtc/b056XWPu8IyVMRa73UtLzrDXfnHY9x1rzrSnhROT6NCU9xVrzrrTrSdaa70wJR9gwB/xlSnqMtea7m/fr"
+        "IdbMHPCVRfvAYmeRkl+K7xEx4NlexWt8tvF8BQAeOfFnQ6vY/la1uErayWzTqsQjh0Iu4jhJaiXPb3lmeH78mXbYUYU+1LrFPpgZ"
+        "28cyg1OjJptNatxyElaaRWnLha79r3S0yoQwMoyRcaAAFIBSAlAACkABKCUABaAAFIBSAlAACkABKCUA0b14W3HyijjhTyqe7lTR"
+        "ldukFCOrqMy7NptLzelCO65k1nEel9V6CXDGAEC98Sgw8b06AgCoG/vFuFV0rMRTsqF11aJtdLJNLQqQpRTM4vJzu4yV6q3boA7d"
+        "a4CXDClO5qRG15caMzSuXgYC1m9w47kZq3h2Uqkx2T1iJa++HARMJtt49fGMEr/W4ZRrBQhYl3ZlFOLGvFfVSq5eCQLWpp4Zrr+m"
+        "zdBPQVdJP/2o7wHAv1FKa2X0BPXTNtUUjg0BOFtLjo9WZYVqcY1W87r0qYzrv+kkUtWq5HEB4cgIAITOdQedsCctcEXTo/KazJ/H"
+        "xrCg0qarlHWNjmJBJY+rt4dwEPUtnp0MtOWo5M9zKHO5QoN5lIaLg0Iul3K4km6lZwDdWSNH8zyvO3dQKdmzlr1oVUBel1y9BfjN"
+        "tAOAtrkAmP7+Lk6U0MzmSQZ9/3cpbnGtCrZ5AJimDiauq9Yz6Ie/yonrqvUMOnTSKrg+yuGcOpC4rtzAoB9PpFybNjLop+NWMdvK"
+        "AJhOHyhb1xUXMujnY8kzg2oXXca9iI6W8HQjG7MBjlJUbmRj3kFZRVXGa6x9vgmessqrrH2+BaWGQG4jG/OhdVXwImvNt9ltVAUv"
+        "sNZ8R6LQycj1mZUqeJa15rvSrmdYa95tFQdHo2zMfiuV8QRrzfckLqXKeLiRjdlSMOTbdgs0MAybgmCKx30mGromwmxKW66kuXCz"
+        "y7S4EoWQ439ZrZeHMBE1jYLihY/sjV0JaU6loAvtuCiPCyD0/JPIUg0XyZcJ8m2MABSAUgJQAApAASglAAWgABSAUgJQAApAASgl"
+        "ALG4wkWqJVykcoSLVEtMSC3ZcFGtKVwUZsNF0+lwkR8pLeGiIBUT0gAwk44JZRXM5aq1uGrFw0V+rwFu9NLhopF1SbhoDES4/JSN"
+        "mLjBKhDhsqnkinU3mshZtim5inwNCLj0pN0mVo4l15V7kWss5VoLAi7ZlHJlFOLGJfZDk0m4aBwErJ5sChdN9Dpc9E8ULpqICNb+"
+        "te9EsLw6iH2VnrLzvcHYCICz55rDRaM9DhdNND2qTGK+FZQoo9AsW1F3XaV1WDC21NtpzeadMtT80ziUq63TgtucP1dqDpNolkWy"
+        "qNcT63MNhwZ1cTLK3CMZBy7OcaAJci3xGP/wXzgoCwLm++nGsHBCoTDAYdft5nqG3TuC3Xw4vO4CDPGVqxeGQtP3bTAKTNN7+91H"
+        "mNurTDDq6JvVHI3LOMcxGMux7eOA2fBRUJ8rzgfuG5Q+MNfv97mhU3hNzS6fex3HybdMcbcB5uplkyW2+v17iZRaPNcM1Lcxucfb"
+        "fe5SWL4PhHyhKgClBKAAFIACUEoACkABKAClBKAAFIACUEoACkABKAClBKAAFIACUABKCUABKAAFoJQAFIACUABKCUABKAAFoJQA"
+        "FIACEHK1ZuflUJ+vVOLFDZD7f7kr9w1gB1dp2WVYylf3+wJ2LmdXm0GRHwzoBCC3/97p6EJrwqqv+w6wGl0vFxrd6xY4srptgq4/"
+        "3Hjfhwelsx++yAsKWpzpE9z+ujFOuPv1tgFSuMwbhItdU3von3EKvhZT/naXv+BJaJ4WWBk/r2tl9Lm8ieKeceroEA79TrqGQVv9"
+        "hIsewAidemd9YNnr5AWHAwbQKbw3HpZ1ApBxpP1lBqi+c2jAAM7sLxftA52fTb/6KGXuvTgYpIOY3cNvK1N4L3Js9D9HmsMfGRK6"
+        "kAAAAABJRU5ErkJggg=="
+    ),
+    "ref_tiempo": (
+        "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"
+        "TkSuQmCC"
+    ),
+    "ref_fuerza": (
+        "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"
+    ),
+    "ref_maquinaria": (
+        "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"
+    ),
+    "ref_contrato": (
+        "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"
+    ),
+})
 
 # Pictogramas institucionales en el PDF (los mismos que usa el PPTX, ver
 # `_wf_png_icon`): tipo de ícono del PDF -> (clave en _ICONOS_B64, factor de
@@ -2446,6 +2694,7 @@ async def startup_event():
     await _crear_indice(db.forestal_autorizado, [("project_id", 1), ("orden", 1)])
     await _crear_indice(db.fotos_lidar, "id", unique=True)
     await _crear_indice(db.fotos_lidar, [("project_id", 1), ("orden", 1)])
+    await _crear_indice(db.fotos_lidar_historial, [("registro_id", 1), ("slot", 1), ("fecha", 1)])
     await _crear_indice(db.pruebas_calidad, "id", unique=True)
     await _crear_indice(db.pruebas_calidad, [("project_id", 1), ("fecha", -1)])
     await _crear_indice(db.control_calidad, "id", unique=True)
@@ -7774,6 +8023,17 @@ async def update_foto_lidar(
     return _foto_lidar_public(out, with_images=False)
 
 
+async def _fotos_lidar_guardar_historial(pid: str, fid: str, slot: str, fecha: str, foto: str,
+                                         *, reemplazar: bool) -> None:
+    """Guarda una foto del vuelo dron en el historial (una por registro, slot y
+    fecha). Sin `reemplazar` no pisa la que ya exista."""
+    datos = {"foto": foto}
+    nuevos = {"id": str(uuid.uuid4()), "project_id": pid, "created_at": datetime.now(timezone.utc)}
+    cambio = {"$set": datos, "$setOnInsert": nuevos} if reemplazar else {"$setOnInsert": {**nuevos, **datos}}
+    await db.fotos_lidar_historial.update_one(
+        {"registro_id": fid, "slot": slot, "fecha": fecha}, cambio, upsert=True)
+
+
 @api.put("/projects/{pid}/fotos-lidar/{fid}/foto/{slot}")
 async def set_foto_lidar_foto(
     pid: str, fid: str, slot: str, body: FotoLidarFotoIn, user: dict = Depends(current_user),
@@ -7786,7 +8046,7 @@ async def set_foto_lidar_foto(
     _assert_write_allowed(user)
     project = await ensure_project_access(user, pid)
     _ensure_modulo_activo(project, "fotos_lidar")
-    doc = await db.fotos_lidar.find_one({"id": fid, "project_id": pid}, {"id": 1})
+    doc = await db.fotos_lidar.find_one({"id": fid, "project_id": pid})
     if not doc:
         raise HTTPException(404, "Registro no existe")
     fecha = body.fecha or datetime.now(MX_TZ).date().isoformat()
@@ -7797,6 +8057,13 @@ async def set_foto_lidar_foto(
     foto = await asyncio.to_thread(_normalize_photo_b64, body.image)
     thumb = await asyncio.to_thread(_compress_image_b64, foto)
     now = datetime.now(timezone.utc)
+    # La foto que se va a reemplazar se conserva: será la referencia del informe.
+    for anterior in _FOTOS_LIDAR_SLOTS:
+        if doc.get(f"foto_{anterior}"):
+            await _fotos_lidar_guardar_historial(
+                pid, fid, anterior, doc.get(f"foto_{anterior}_fecha") or "", doc[f"foto_{anterior}"],
+                reemplazar=False)
+    await _fotos_lidar_guardar_historial(pid, fid, slot, fecha, foto, reemplazar=True)
     await db.fotos_lidar.update_one({"id": fid}, {"$set": {
         f"foto_{slot}": foto,
         f"foto_{slot}_fecha": fecha,
@@ -7815,6 +8082,11 @@ async def delete_foto_lidar_foto(
     if slot not in _FOTOS_LIDAR_SLOTS:
         raise HTTPException(400, "slot debe ser 'original' o 'actual'")
     await ensure_project_access(user, pid)
+    # Quitar una foto (subida por error) la saca también del historial.
+    doc = await db.fotos_lidar.find_one({"id": fid, "project_id": pid}, {f"foto_{slot}_fecha": 1})
+    if doc:
+        await db.fotos_lidar_historial.delete_many(
+            {"registro_id": fid, "project_id": pid, "slot": slot, "fecha": doc.get(f"foto_{slot}_fecha") or ""})
     await db.fotos_lidar.update_one({"id": fid, "project_id": pid}, {"$set": {
         f"foto_{slot}": None, f"foto_{slot}_fecha": None, f"thumb_{slot}": None,
         "updated_at": datetime.now(timezone.utc),
@@ -7826,6 +8098,7 @@ async def delete_foto_lidar_foto(
 async def delete_foto_lidar(pid: str, fid: str, user: dict = Depends(require_role(ROLE_COORD, ROLE_SUB))):
     await ensure_project_access(user, pid)
     await db.fotos_lidar.delete_one({"id": fid, "project_id": pid})
+    await db.fotos_lidar_historial.delete_many({"registro_id": fid, "project_id": pid})
     return {"ok": True}
 
 
@@ -11871,6 +12144,506 @@ def _estacion_titulos(ordinal: Optional[int], nombre: str) -> tuple:
         resto = m.group(2).strip()
         return (f"ESTACIÓN {ordinal}.", resto) if resto else (None, grande)
     return f"ESTACIÓN {ordinal}.", grande
+
+
+# === Formato de referencia del informe diario (PPTX) =======================
+# Coordenadas en cm tomadas de los informes Cablebús L4 (lienzo 33.87 x 19.05);
+# `_RefLienzo` las escala si la plantilla tiene otro tamaño. Las tablas son
+# tablas nativas de PowerPoint con TODOS los renglones blancos.
+_REF_ANCHO_CM, _REF_ALTO_CM = 33.867, 19.05
+_REF_GUINDA, _REF_GUINDA_TITULO = "9D2148", "A0234E"
+_REF_BORDE_RECURSOS, _REF_BORDE_PUNTEADO = "D0CECE", "A6A6A6"
+_REF_ICONOS_CM = {  # nombre: (x, y, ancho)
+    "ref_estacion": (0.50, 2.57, 2.31),
+    "ref_tiempo": (17.66, 2.70, 0.83),
+    "ref_fuerza": (17.68, 5.66, 1.82),
+    "ref_maquinaria": (26.06, 5.32, 1.57),
+    "ref_contrato": (1.55, 2.61, 0.87),
+}
+_MESES_ES_CORTOS = ("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+
+
+def _fecha_dron(iso: Optional[str]) -> str:
+    """'2026-11-24' → '24-Nov-2026' (pie de las fotos del vuelo dron). Pura."""
+    try:
+        d = date.fromisoformat(str(iso)[:10])
+    except (ValueError, TypeError):
+        return ""
+    return f"{d.day:02d}-{_MESES_ES_CORTOS[d.month - 1]}-{d.year}"
+
+
+def _dron_seleccionar(candidatos: List[dict], categoria: str, inicio: date, fin: date) -> tuple:
+    """(foto de referencia, foto actual) del vuelo dron para el informe. Pura.
+
+    `candidatos` = [{"fecha": ISO, "slot": "original"|"actual", ...}]. La actual
+    es la más reciente hasta el fin del periodo. La referencia es:
+    - diario: la subida inmediatamente anterior a la actual (cada foto nueva
+      deja a la anterior como referencia);
+    - semanal / mensual: la última de ANTES del periodo (semana/mes pasado);
+      si no hay, la más antigua que exista."""
+    orden = sorted(candidatos, key=lambda c: (c.get("fecha") or "", 0 if c.get("slot") == "original" else 1))
+    if not orden:
+        return None, None
+    fin_iso, ini_iso = fin.isoformat(), inicio.isoformat()
+    vistos = [c for c in orden if (c.get("fecha") or "") <= fin_iso] or orden[:1]
+    if len(vistos) == 1:
+        unica = vistos[0]
+        return (unica, None) if unica.get("slot") == "original" else (None, unica)
+    actual = vistos[-1]
+    if categoria == "reportes_diarios":
+        return vistos[-2], actual
+    antes = [c for c in vistos[:-1] if (c.get("fecha") or "") < ini_iso]
+    return (antes[-1] if antes else vistos[0]), actual
+
+
+def _minusculas_sin_acentos(texto: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", str(texto or "").lower())
+                   if unicodedata.category(c) != "Mn")
+
+
+_RE_OPERADOR = re.compile(r"^\s*(?:operador(?:a|es)?|operario|op\.?)\s+(?:de\s+(?:la\s+|el\s+)?|del\s+)?(.+)$")
+_OPERADOR_SINONIMOS = {
+    "perforador": ("piloteador", "perforador"), "perforacion": ("piloteador", "perforador"),
+    "camion": ("camion", "volteo"), "volteo": ("volteo", "camion"),
+    "pilotera": ("piloteador",), "revolvedor": ("revolvedor", "mezclador"),
+}
+_OPERADOR_VACIAS = {"de", "del", "la", "el", "y", "equipo", "maquina", "maquinaria", "mediano", "especial"}
+
+
+def _raiz_palabra(p: str) -> str:
+    return p[:-1] if len(p) > 4 and p.endswith("a") else p
+
+
+def _operador_puntaje(operador_de: str, maquina: str) -> int:
+    """Qué tanto corresponde la máquina al operador ("excavadora" gana a
+    "retroexcavadora" para el operador de excavadora). 0 = no corresponde."""
+    palabras = [_raiz_palabra(p) for p in re.findall(r"[a-z0-9]+", maquina)]
+    total = 0
+    for p in re.findall(r"[a-z]+", operador_de):
+        if p in _OPERADOR_VACIAS:
+            continue
+        raiz = _raiz_palabra(p)
+        mejor = 0
+        for cand in _OPERADOR_SINONIMOS.get(raiz, (raiz,)):
+            cand = _raiz_palabra(cand)
+            if cand in palabras:
+                mejor = max(mejor, 10 if palabras and palabras[0] == cand else 8)
+            elif any(w.endswith(cand) for w in palabras):
+                mejor = max(mejor, 3)
+        total += mejor
+    return total
+
+
+def _alinear_operadores(personal: List[dict], maquinaria: List[dict]) -> List[tuple]:
+    """Renglones [(fila de personal | None, fila de maquinaria | None)] para
+    las tablas gemelas: la máquina queda en el MISMO renglón que su operador
+    ("Operador de excavadora" ↔ "Excavadora"). Si un operador tiene varias
+    máquinas, siguen en los renglones de abajo. El resto de la maquinaria
+    ocupa los huecos de renglones sin operador. Pura."""
+    def _nom(r):
+        return _minusculas_sin_acentos(_format_workforce_desc(r.get("desc") or "")[0])
+
+    operadores = {}
+    for i, p in enumerate(personal):
+        m = _RE_OPERADOR.match(_nom(p))
+        if m:
+            operadores[i] = m.group(1)
+    de_operador: Dict[int, list] = {}
+    libres = []
+    puntos = [{i: _operador_puntaje(op, _nom(maq)) for i, op in operadores.items()} for maq in maquinaria]
+    # Primero las coincidencias más exactas. Una máquina solo parecida
+    # ("retroexcavadora" para el operador de excavadora) no abre renglón extra.
+    for j in sorted(range(len(maquinaria)), key=lambda j: -max(puntos[j].values(), default=0)):
+        opciones = [(pts, -len(de_operador.get(i, [])), -i, i) for i, pts in puntos[j].items()
+                    if pts >= 8 or (pts > 0 and not de_operador.get(i))]
+        if opciones:
+            de_operador.setdefault(max(opciones)[3], []).append(j)
+        else:
+            libres.append(j)
+    libres.sort()
+    filas: List[list] = []
+    for i, p in enumerate(personal):
+        suyas = de_operador.get(i, [])
+        filas.append([p, maquinaria[suyas[0]] if suyas else None, i in operadores])
+        for j in suyas[1:]:
+            filas.append([None, maquinaria[j], True])
+    pendientes = [maquinaria[j] for j in libres]
+    for f in filas:
+        if not pendientes:
+            break
+        if f[1] is None and not f[2]:
+            f[1] = pendientes.pop(0)
+    filas.extend([None, m, False] for m in pendientes)
+    return [(f[0], f[1]) for f in filas]
+
+
+def _titulo_frente_ref(nodo: Optional[dict], ordinal: Optional[int], etiqueta: str,
+                       nombre_alterno: str = "") -> List[str]:
+    """Líneas del título de un frente como en la referencia: ["ESTACIÓN 1.",
+    "UNIVERSIDAD"] o ["INTERTRAMO E1-E2"]. `nombre_alterno` (título del registro
+    del vuelo dron, "Estación Universidad") completa el nombre cuando el nodo
+    solo se llama "Estación N". Pura."""
+    nombre = (etiqueta or (nodo or {}).get("name") or "").strip()
+    if _nodo_es_intertramo(nodo):
+        propio = ((nodo or {}).get("name") or nombre).strip()
+        m = re.match(r"(?i)^\s*inter\s*-?\s*tramo\s*e?(\d+[a-z]?)\s*-\s*e?(\d+[a-z]?)\s*$", propio)
+        return [f"INTERTRAMO E{m.group(1).upper()}-E{m.group(2).upper()}"] if m else [propio.upper()]
+    chico, grande = _estacion_titulos(ordinal, nombre)
+    if ordinal is not None and chico is None and re.match(r"(?i)^\s*estaci[oó]n\s*\d+\s*\.?\s*$", grande):
+        alterno = re.sub(r"(?i)^\s*estaci[oó]n\s*(\d+\s*[.\-:]?)?\s*", "", nombre_alterno or "").strip()
+        if alterno:
+            chico, grande = f"ESTACIÓN {ordinal}.", alterno
+    return [t for t in (chico, (grande or "").upper()) if t]
+
+
+def _monto_ref(valor: str) -> str:
+    """'3,980,068,415.82' → '$3,980,068,415.82'; otro texto queda igual. Pura."""
+    v = str(valor or "").strip()
+    m = re.match(r"^\$?\s*(\d[\d,]*(\.\d+)?)$", v)
+    return f"${m.group(1)}" if m else v
+
+
+def _ref_lineas(texto: str, ancho_cm: float, size: float) -> int:
+    """Líneas que ocupa un texto Roboto en `ancho_cm` útiles (estimación)."""
+    por_linea = max(1, int(ancho_cm / (size * 0.0168)))
+    total = 0
+    for parrafo in str(texto or "").split("\n"):
+        usado, n = 0, 1
+        for palabra in parrafo.split():
+            largo = len(palabra)
+            if usado and usado + 1 + largo > por_linea:
+                n, usado = n + 1, largo
+            else:
+                usado += largo + (1 if usado else 0)
+        total += n
+    return total
+
+
+_TAPIAL_COLOR = {"terminado": "00FF00", "en_proceso": "FFC000", "sin_iniciar": "FF0000"}
+_CROQUIS_CAJA_CM = (1.76, 4.75, 13.38, 10.06)  # foto de referencia en la lámina CROQUIS GENERAL
+
+
+def _tapial_en_caja(puntos: list, aspecto_plano: float, aspecto_caja: float) -> List[tuple]:
+    """Vértices de un tramo (fracciones 0-1 sobre la imagen del plano) → fracciones
+    de la caja de la foto, que recorta la imagen centrada para llenarla. Pura."""
+    recorte_x = max(0.0, (1 - aspecto_caja / aspecto_plano) / 2) if aspecto_plano else 0.0
+    recorte_y = max(0.0, (1 - aspecto_plano / aspecto_caja) / 2) if aspecto_plano else 0.0
+
+    def _f(v, r):
+        return min(1.0, max(0.0, (v - r) / (1 - 2 * r)))
+
+    return [(_f(u, recorte_x), _f(v, recorte_y)) for u, v in puntos]
+
+
+async def _tapial_de_nodo(pid: str, node_id: str) -> Optional[dict]:
+    """Tramos de tapial dibujados para la estación `node_id` (módulo Tapial):
+    {"tramos": [{"puntos", "estatus"}], "aspecto": ancho/alto del plano}."""
+    planos = await db.planos_avance.find(
+        {"project_id": pid, "categoria": "tapial", "node_id": node_id}).sort("created_at", -1).to_list(length=20)
+    for pl in planos:
+        tramos = [{"puntos": m["puntos"], "estatus": m.get("estatus")}
+                  for m in (pl.get("markers") or []) if m.get("tipo") == "tramo" and len(m.get("puntos") or []) >= 2]
+        if not tramos:
+            continue
+        aspecto = 0.0
+        try:
+            import base64 as _b64
+            from PIL import Image as _PILImage
+            with _PILImage.open(io.BytesIO(_b64.b64decode(_strip_b64_prefix(pl["imagen"])))) as im:
+                aspecto = im.size[0] / im.size[1]
+        except Exception:
+            pass
+        return {"tramos": tramos, "aspecto": aspecto}
+    return None
+
+
+def _tapial_sin_repetir_croquis(modulos_data: dict) -> None:
+    """Solo PPTX: la estación cuya lámina CROQUIS GENERAL ya lleva la línea de
+    tapial sobre la foto de referencia no repite su lámina del módulo Tapial
+    (PDF y Word no dibujan esa línea y la conservan). Modifica `modulos_data`."""
+    lidar, tapial = modulos_data.get("fotos_lidar"), modulos_data.get("tapial")
+    if not lidar or not tapial:
+        return
+    cubiertos = {it.get("node_id") for b in lidar["blocks"] for it in b.get("items") or []
+                 if it.get("tapial") and it.get("original")}
+    bloques = [b for b in tapial["blocks"] if not (b.get("node_id") and b["node_id"] in cubiertos)]
+    modulos_data["tapial"] = {**tapial, "blocks": bloques} if bloques else None
+
+
+async def _fotos_dron_para_informe(pid: str, categoria: str, inicio: date, fin: date) -> List[dict]:
+    """Items de Fotos LiDAR / vuelo dron del informe: por registro, la foto de
+    referencia y la actual según el periodo (`_dron_seleccionar`)."""
+    registros = await db.fotos_lidar.find({"project_id": pid}).sort(
+        [("orden", 1), ("created_at", 1)]
+    ).to_list(length=200)
+    items = []
+    for r in registros:
+        candidatos = {}
+        historial = await db.fotos_lidar_historial.find(
+            {"registro_id": r["id"]}, {"id": 1, "slot": 1, "fecha": 1}).to_list(length=5000)
+        for h in historial:
+            candidatos[(h["slot"], h.get("fecha") or "")] = {
+                "slot": h["slot"], "fecha": h.get("fecha") or "", "historial_id": h["id"]}
+        for slot in _FOTOS_LIDAR_SLOTS:
+            if r.get(f"foto_{slot}"):
+                fecha = r.get(f"foto_{slot}_fecha") or ""
+                candidatos[(slot, fecha)] = {"slot": slot, "fecha": fecha, "foto": r[f"foto_{slot}"]}
+        referencia, actual = _dron_seleccionar(list(candidatos.values()), categoria, inicio, fin)
+        fotos = []
+        for c in (referencia, actual):
+            foto = c.get("foto") if c else None
+            if c and not foto:
+                doc = await db.fotos_lidar_historial.find_one({"id": c["historial_id"]}, {"foto": 1})
+                foto = (doc or {}).get("foto")
+            fotos.append(foto)
+        if not any(fotos):
+            continue
+        item = {
+            "titulo": r.get("titulo") or "",
+            "node_id": r.get("node_id"),
+            "croquis": True,
+            "original": fotos[0],
+            "actual": fotos[1],
+            "fecha_original": referencia.get("fecha") if referencia else None,
+            "fecha_actual": actual.get("fecha") if actual else None,
+        }
+        if r.get("node_id"):
+            tapial = await _tapial_de_nodo(pid, r["node_id"])
+            if tapial:
+                item["tapial"] = tapial
+        items.append(item)
+    return items
+
+
+class _RefLienzo:
+    """Dibuja sobre una diapositiva con las coordenadas (cm) de la referencia."""
+
+    def __init__(self, slide, ancho_emu: int, alto_emu: int):
+        self.slide = slide
+        self.kx = ancho_emu / (_REF_ANCHO_CM * 360000)
+        self.ky = alto_emu / (_REF_ALTO_CM * 360000)
+        self.k = min(1.0, self.kx, self.ky)
+
+    def X(self, cm: float) -> int:
+        return int(cm * 360000 * self.kx)
+
+    def Y(self, cm: float) -> int:
+        return int(cm * 360000 * self.ky)
+
+    def pt(self, size: float):
+        from pptx.util import Pt
+        return Pt(max(6.0, round(size * self.k * 2) / 2))
+
+    def texto(self, x, y, w, h, parrafos: list, *, align="l", anchor="t"):
+        """`parrafos`: [{"runs": [(texto, size, bold, color)], "vineta": bool,
+        "align": "l"|"c"|"j", "antes": pt}]."""
+        from pptx.dml.color import RGBColor
+        from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+        from pptx.oxml.ns import qn
+        from pptx.util import Pt
+        from lxml import etree
+        al = {"l": PP_ALIGN.LEFT, "c": PP_ALIGN.CENTER, "j": PP_ALIGN.JUSTIFY}
+        tb = self.slide.shapes.add_textbox(self.X(x), self.Y(y), self.X(w), self.Y(h))
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE if anchor == "m" else MSO_ANCHOR.TOP
+        for i, par in enumerate(parrafos):
+            p = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            p.alignment = al[par.get("align", align)]
+            if par.get("antes"):
+                p.space_before = Pt(par["antes"])
+            for texto, size, bold, color in par["runs"]:
+                r = p.add_run()
+                r.text = str(texto)
+                r.font.name = "Roboto"
+                r.font.size = self.pt(size)
+                r.font.bold = bold
+                r.font.color.rgb = RGBColor.from_string(color)
+            if par.get("vineta"):
+                pPr = p._p.get_or_add_pPr()
+                pPr.set("marL", str(self.X(0.64)))
+                pPr.set("indent", str(-self.X(0.64)))
+                etree.SubElement(pPr, qn("a:buFont")).set("typeface", "Arial")
+                etree.SubElement(pPr, qn("a:buChar")).set("char", "•")
+        return tb
+
+    def rect(self, x, y, w, h, color: str):
+        from pptx.dml.color import RGBColor
+        from pptx.enum.shapes import MSO_SHAPE
+        sh = self.slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, self.X(x), self.Y(y), max(1, self.X(w)),
+                                         max(1, self.Y(h)))
+        sh.shadow.inherit = False
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = RGBColor.from_string(color)
+        sh.line.fill.background()
+        return sh
+
+    def linea(self, x1, y1, x2, y2, color: str, pt: float = 1.5, punteada: bool = False):
+        from pptx.dml.color import RGBColor
+        from pptx.enum.dml import MSO_LINE_DASH_STYLE
+        from pptx.util import Pt
+        ln = self.slide.shapes.add_connector(1, self.X(x1), self.Y(y1), self.X(x2), self.Y(y2))
+        ln.line.color.rgb = RGBColor.from_string(color)
+        ln.line.width = Pt(pt)
+        if punteada:
+            ln.line.dash_style = MSO_LINE_DASH_STYLE.SQUARE_DOT
+        return ln
+
+    def divisor(self, x: float = 16.94):
+        self.linea(x, 2.45, x, 18.09, _REF_GUINDA, 1.5)
+
+    def icono(self, nombre: str, x: Optional[float] = None, y: Optional[float] = None,
+              w: Optional[float] = None) -> None:
+        """Pictograma de la referencia (máscara de `_ICONOS_B64`) en guinda."""
+        import base64 as _b64
+        from PIL import Image as _PILImage
+        b64 = _ICONOS_B64.get(nombre)
+        if not b64:
+            return
+        dx, dy, dw = _REF_ICONOS_CM[nombre]
+        x, y, w = dx if x is None else x, dy if y is None else y, dw if w is None else w
+        mascara = _PILImage.open(io.BytesIO(_b64.b64decode(b64))).convert("L")
+        png = _PILImage.new("RGBA", mascara.size, _ICONO_RGB + (0,))
+        png.putalpha(mascara)
+        buf = io.BytesIO()
+        png.save(buf, "PNG")
+        buf.seek(0)
+        ancho = self.X(w)
+        self.slide.shapes.add_picture(buf, self.X(x), self.Y(y), ancho,
+                                      int(ancho * mascara.size[1] / mascara.size[0]))
+
+    def titulo_frente(self, lineas: List[str]) -> None:
+        self.icono("ref_estacion")
+        self.texto(2.76, 2.20, 13.6, 1.88,
+                   [{"runs": [(t, 16, True, _REF_GUINDA_TITULO)]} for t in lineas])
+
+    def imagen_cubrir(self, raw: bytes, x, y, w, h) -> bool:
+        """Imagen que llena exactamente la caja (recorte centrado, sin deformar)."""
+        from PIL import Image as _PILImage
+        try:
+            with _PILImage.open(io.BytesIO(raw)) as im:
+                iw, ih = im.size
+            pic = self.slide.shapes.add_picture(io.BytesIO(raw), self.X(x), self.Y(y), self.X(w), self.Y(h))
+        except Exception:
+            return False
+        caja, img = self.X(w) / self.Y(h), iw / ih
+        if img > caja:
+            pic.crop_left = pic.crop_right = (1 - caja / img) / 2
+        else:
+            pic.crop_top = pic.crop_bottom = (1 - img / caja) / 2
+        return True
+
+    def tabla(self, x, y, anchos: List[float], altos: List[float], celdas: List[list], *,
+              borde: str = _REF_BORDE_RECURSOS, punteado: bool = False, margen: float = 0.2):
+        """Tabla nativa. `celdas[f][c]`: None = hueco sin bordes (separación),
+        o {"t", "size", "bold", "color", "fill", "align", "span"}. Sin "fill"
+        la celda es BLANCA."""
+        from pptx.dml.color import RGBColor
+        from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+        from pptx.oxml.ns import qn
+        from lxml import etree
+        al = {"l": PP_ALIGN.LEFT, "c": PP_ALIGN.CENTER, "j": PP_ALIGN.JUSTIFY, "r": PP_ALIGN.RIGHT}
+        gs = self.slide.shapes.add_table(len(altos), len(anchos), self.X(x), self.Y(y),
+                                         self.X(sum(anchos)), self.Y(sum(altos)))
+        t = gs.table
+        estilo = gs._element.graphic.graphicData.tbl.tblPr.find(qn("a:tableStyleId"))
+        if estilo is not None:  # "Sin estilo, sin cuadrícula": ni bandas ni zebra
+            estilo.text = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
+        t.first_row = t.horz_banding = False
+        for i, w in enumerate(anchos):
+            t.columns[i].width = self.X(w)
+        for i, h in enumerate(altos):
+            t.rows[i].height = self.Y(h)
+        for f, fila in enumerate(celdas):
+            for c, spec in enumerate(fila):
+                cel = t.cell(f, c)
+                if cel.is_spanned:
+                    continue
+                spec_v = spec or {}
+                if spec_v.get("span", 1) > 1:
+                    cel.merge(t.cell(f, c + spec_v["span"] - 1))
+                cel.margin_top = cel.margin_bottom = 0
+                cel.margin_left = cel.margin_right = self.X(margen)
+                cel.vertical_anchor = MSO_ANCHOR.MIDDLE
+                p = cel.text_frame.paragraphs[0]
+                p.alignment = al[spec_v.get("align", "c")]
+                r = p.add_run()
+                r.text = str(spec_v.get("t", ""))
+                r.font.name = "Roboto"
+                r.font.size = self.pt(spec_v.get("size", 10.5))
+                r.font.bold = bool(spec_v.get("bold"))
+                r.font.color.rgb = RGBColor.from_string(spec_v.get("color", "000000"))
+                fin = p._p.find(qn("a:endParaRPr"))
+                if fin is None:
+                    fin = etree.SubElement(p._p, qn("a:endParaRPr"))
+                fin.set("sz", str(int(r.font.size.pt * 100)))
+                if spec is None or spec_v.get("align", "c") == "c":  # que "CANTIDAD" no se parta
+                    cel.margin_left = cel.margin_right = self.X(min(margen, 0.05))
+                tcPr = cel._tc.get_or_add_tcPr()
+                for tag in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
+                    ln = etree.SubElement(tcPr, qn(tag), w="6350" if punteado else "9525")
+                    if spec is None:
+                        etree.SubElement(ln, qn("a:noFill"))
+                        continue
+                    etree.SubElement(etree.SubElement(ln, qn("a:solidFill")), qn("a:srgbClr"), val=borde)
+                    etree.SubElement(ln, qn("a:prstDash"), val="sysDash" if punteado else "solid")
+                if spec is None:
+                    cel.fill.background()
+                else:
+                    cel.fill.solid()
+                    cel.fill.fore_color.rgb = RGBColor.from_string(spec_v.get("fill", "FFFFFF"))
+        return gs
+
+    # --- Tablas FUERZA DE TRABAJO | MAQUINARIA Y EQUIPO ----------------------
+    _REC_ANCHOS = [5.37, 2.13, 0.34, 6.58, 2.15]
+
+    @staticmethod
+    def _rec_letra(nombre: str, ancho_util: float) -> tuple:
+        """(tamaño de letra, líneas) para que el nombre quepa en su celda."""
+        for size in (10.5, 9.5, 8.5):
+            if len(nombre) * size * 0.0162 <= ancho_util:
+                return size, 1
+        return 8.0, max(2, _ref_lineas(nombre, ancho_util, 8.0))
+
+    def recursos(self, y: float, pares: list, tot_personal: int, tot_maquinaria: int, *,
+                 min_filas: int, alto_enc: float, alto_fila: float, y_max: float = 18.2) -> list:
+        """Dibuja las tablas gemelas y devuelve los renglones que no cupieron."""
+        def _nombre(r):
+            return (_format_workforce_desc(r["desc"])[0] or "—") if r else ""
+
+        disponible = y_max - y - alto_enc - alto_fila
+        filas, usados, resto = [], 0.0, []
+        for i, (p, m) in enumerate(pares):
+            sp, lp = self._rec_letra(_nombre(p), self._REC_ANCHOS[0] - 0.4)
+            sm, lm = self._rec_letra(_nombre(m), self._REC_ANCHOS[3] - 0.4)
+            alto = max(alto_fila, max(lp, lm) * 0.36 + 0.04)
+            if filas and usados + alto > disponible:
+                resto = list(pares[i:])
+                break
+            filas.append((p, m, sp, sm, alto))
+            usados += alto
+        while len(filas) < min_filas and usados + alto_fila <= disponible + 0.001:
+            filas.append((None, None, 10.5, 10.5, alto_fila))
+            usados += alto_fila
+
+        enc = {"fill": _REF_GUINDA, "color": "FFFFFF", "bold": True, "size": 11}
+        celdas = [[dict(enc, t="PERSONAL"), dict(enc, t="CANTIDAD"), None,
+                   dict(enc, t="MAQUINARIA Y EQUIPO"), dict(enc, t="CANTIDAD")]]
+        for p, m, sp, sm, _ in filas:
+            celdas.append([
+                {"t": _nombre(p), "size": sp, "align": "l"}, {"t": p["qty"] if p else ""}, None,
+                {"t": _nombre(m), "size": sm, "align": "l"}, {"t": m["qty"] if m else ""},
+            ])
+        celdas.append([{"t": "TOTAL", "bold": True}, {"t": tot_personal}, None,
+                       {"t": "TOTAL", "bold": True}, {"t": tot_maquinaria}])
+        self.tabla(17.10, y, self._REC_ANCHOS, [alto_enc] + [f[4] for f in filas] + [alto_fila], celdas)
+        return resto
+
+    def encabezado_recursos(self, y_fuerza_icono: float, y_maq_icono: float, y_texto: float) -> None:
+        self.icono("ref_fuerza", y=y_fuerza_icono)
+        self.texto(19.60, y_texto, 6.2, 1.0, [{"runs": [("FUERZA DE TRABAJO", 12, True, _REF_GUINDA)]}])
+        self.icono("ref_maquinaria", y=y_maq_icono)
+        self.texto(28.00, y_texto, 5.8, 1.0, [{"runs": [("MAQUINARIA Y EQUIPO", 12, True, _REF_GUINDA)]}])
 
 
 def _pptx_texto_lineas(texto: str, ancho_emu: int, size_pt: float) -> int:
@@ -26086,7 +26859,7 @@ def _fecha_portada_larga(start_dt, end_dt) -> str:
     except ValueError:
         return f"{ini} a {fin}"
     if d1 == d2:
-        return f"{d1.day} DE {_MESES_ES_COMPLETO[d1.month - 1].upper()} DE {d1.year}"
+        return f"{d1.day:02d} DE {_MESES_ES_COMPLETO[d1.month - 1].upper()} DE {d1.year}"
     return _fmt_rango_dias_es(d1.isoformat(), d2.isoformat())
 
 
@@ -37796,23 +38569,12 @@ async def _gather_modulos_export_data(
             }
 
     if activos.get("fotos_lidar"):
-        # Estado vigente (como tabla_resumen): NO se filtra por período — lo
-        # que importa es la foto original y la actual de cada frente hoy.
-        registros = await db.fotos_lidar.find({"project_id": pid}).sort(
-            [("orden", 1), ("created_at", 1)]
-        ).to_list(length=200)
-        items = []
-        for r in registros:
-            if not (r.get("foto_original") or r.get("foto_actual")):
-                continue
-            items.append({
-                "titulo": r.get("titulo") or "",
-                "node_id": r.get("node_id"),
-                "original": r.get("foto_original"),
-                "actual": r.get("foto_actual"),
-                "fecha_original": r.get("foto_original_fecha"),
-                "fecha_actual": r.get("foto_actual_fecha"),
-            })
+        # No se filtra por período (siempre sale el estado a la fecha), pero la
+        # pareja referencia/actual sí depende del informe: ver `_dron_seleccionar`.
+        def _fecha_local(dt: datetime) -> date:
+            return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(MX_TZ).date()
+
+        items = await _fotos_dron_para_informe(pid, categoria, _fecha_local(start_dt), _fecha_local(end_dt))
         if items:
             out["fotos_lidar"] = {
                 "titulo": "FOTOS LIDAR",
@@ -37850,6 +38612,7 @@ async def _gather_modulos_export_data(
                 # a la derecha, leyenda debajo (mismo bloque de comparativa).
                 bloques_tapial.append({
                     "type": "fotos_comparativa",
+                    "node_id": pl.get("node_id"),
                     "items": [{
                         "titulo": pl.get("nombre") or "Tapial",
                         "original": jpg, "actual": dron,
@@ -39247,6 +40010,8 @@ async def export_reports_pptx(
     # para este proyecto — ver _gather_modulos_export_data.
     modulos_categoria = _modulos_categoria_para_export(period_type, period)
     modulos_data = await _gather_modulos_export_data(pid, proj, start_dt, end_dt, modulos_categoria)
+    if modulos_categoria == "reportes_diarios":
+        _tapial_sin_repetir_croquis(modulos_data)
     firma_cierre = _cierre_firma(proj, modulos_categoria, start_dt, end_dt)
 
     # Título ejecutivo dependiendo del tipo de reporte.
@@ -39439,10 +40204,8 @@ async def export_reports_pptx(
         # === Paleta derivada de BRAND (mismo criterio que el PDF: nunca hex fijo) ===
         _total_tint_hex = _blend_hex_with_white(project_color, 0.78)
         _header_shadow_hex = _blend_hex_with_black(project_color, 0.28)
-        _zebra_tint_hex = _blend_hex_with_white(project_color, 0.95)
         WF_TOTAL_TINT_RGB = tuple(int(_total_tint_hex.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
         WF_HEADER_SHADOW_RGB = tuple(int(_header_shadow_hex.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
-        WF_ZEBRA_TINT_RGB = tuple(int(_zebra_tint_hex.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
         WF_BORDER_RGB = (0xE2, 0xE8, 0xF0)
         WF_MUTED_RGB = (0x64, 0x74, 0x8B)
         WF_TEXT_RGB = (0x0F, 0x17, 0x2A)
@@ -39631,10 +40394,47 @@ async def export_reports_pptx(
                 run.font.italic = True
                 run.font.color.rgb = PRGBColor(*WF_MUTED_RGB)
 
-        # Filas de Fuerza de trabajo / Maquinaria que no cupieron en la slide de
-        # la estación: en vez de "+N más…" van a slides de continuación (ver
-        # `_emit_recursos_continuacion_slides`), igual que en el PDF.
-        _sub_recursos_resto_pptx: dict = {"personal": [], "maquinaria": [], "totales": None}
+        # Renglones de Fuerza de trabajo / Maquinaria (ya emparejados) que no
+        # cupieron en la slide de la estación: van a slides de continuación.
+        _sub_recursos_resto_pptx: dict = {"pares": [], "totales": None}
+        # {subtramo_id: título del registro del vuelo dron} (completa "Estación N").
+        _nombre_alterno_sub: dict = {}
+
+        def _titulo_ref(subtramo_node: Optional[dict], etiqueta: Optional[str] = None) -> list:
+            sid = (subtramo_node or {}).get("id")
+            return _titulo_frente_ref(
+                subtramo_node, _subtramo_ordinal.get(sid),
+                etiqueta or (subtramo_node or {}).get("name") or "Subtramo",
+                _nombre_alterno_sub.get(sid, ""),
+            )
+
+        _ACCESO_REF = {  # estatus capturado -> (texto del recuadro, color)
+            **{k: ("ACCESO AL PREDIO", "92D050") for k in
+               ("con acceso", "permitido", "acceso permitido", "liberado", "libre", "si", "sí")},
+            **{k: ("SIN ACCESO AL PREDIO", "FF0000") for k in ("sin acceso", "bloqueado", "denegado", "no")},
+            **{k: ("ACCESO PARCIAL AL PREDIO", "FFC000") for k in
+               ("parcial", "restringido", "acceso parcial al predio", "acceso parcial")},
+        }
+
+        def _titulo_seccion(texto: str, color: str = _REF_GUINDA) -> dict:
+            return {"runs": [(texto, 12, True, color)]}
+
+        def _vineta(texto: str, size: float = 12) -> dict:
+            return {"runs": [(texto, size, False, "000000")], "vineta": True}
+
+        def _actividades_que_caben(actividades: list, alto_cm: float) -> tuple:
+            """(letra, las que caben, el resto) para una columna de 15.4 cm."""
+            for size in (12, 11, 10.5):
+                alto = sum(_ref_lineas(a, 14.8, size) for a in actividades) * size * 0.0425
+                if alto <= alto_cm:
+                    return size, list(actividades), []
+            usadas, n = 0.0, 0
+            for a in actividades:
+                alto = _ref_lineas(a, 14.8, 10.5) * 10.5 * 0.0425
+                if n and usadas + alto > alto_cm:
+                    break
+                usadas, n = usadas + alto, n + 1
+            return 10.5, list(actividades[:n]), list(actividades[n:])
 
         def draw_subtramo_summary_slide(subtramo_node: dict, personal_rows: list, maquinaria_rows: list,
                                          actividades: list, situacion_social: Optional[str],
@@ -39644,476 +40444,175 @@ async def export_reports_pptx(
                                          turno_label: Optional[str] = None,
                                          continuacion: bool = False,
                                          recursos_continuacion: bool = False,
-                                         totales: Optional[tuple] = None) -> list:
-            """(CONTINUACIÓN: devuelve las actividades que no cupieron; el
-            llamador emite otra slide de la misma estación con
-            `continuacion=True` — solo título + lista de actividades.)
+                                         totales: Optional[tuple] = None,
+                                         pares: Optional[list] = None) -> list:
+            """Slide "INFORMACIÓN PARTICULAR" de una Estación, con las
+            posiciones del informe de referencia. Devuelve las actividades que
+            no cupieron (el llamador emite otra slide con `continuacion=True`:
+            solo título y actividades). La Maquinaria queda en el renglón de su
+            operador (`_alinear_operadores`)."""
+            L = _RefLienzo(_clone_membrete(), SW, SH)
+            if not continuacion:
+                _sub_recursos_resto_pptx.update({"pares": [], "totales": None})
 
-            Slide de resumen por Subtramo — MISMO layout de 2 columnas que
-            `draw_subtramo_summary_page` (motor PDF), con primitivas
-            python-pptx: IZQUIERDA (título con ícono de estructura, Acceso al
-            Predio con badge semántico, Situación Social, Actividades) y
-            DERECHA (Estado del Tiempo 2x2 + mini-tablas Fuerza de
-            Trabajo/Maquinaria y Equipo con TOTAL). Slide FIJA (1 sola, sin
-            paginación adicional): el contenido que no cabe se trunca."""
-            slide = _clone_membrete()
-            if not continuacion:  # la continuación de actividades no toca el resto de recursos
-                _sub_recursos_resto_pptx.update({"personal": [], "maquinaria": [], "totales": None})
-
-            MARGIN_X = Cm(1.5)
-            GUTTER = Cm(0.9)
-            content_w = SW - 2 * MARGIN_X
-            col_w = int((content_w - GUTTER) / 2)
-            left_x = MARGIN_X
-            right_x = MARGIN_X + col_w + GUTTER
-            divider_x = MARGIN_X + col_w + int(GUTTER / 2)
-            top_y = TOP_MARGIN
-            bottom_y = SH - BOTTOM_MARGIN
-
-            # Etiqueta de turno hasta arriba (ej. "TURNO NOCTURNO"): franja de
-            # color de marca a todo lo ancho; el resto de la slide baja.
+            titulo = _titulo_ref(subtramo_node, acceso_node_label)
             if turno_label:
-                _tl_h = int(Cm(0.8))
-                _wf_rect(slide, MARGIN_X, top_y, content_w, _tl_h, fill_rgb=BRAND_RGB)
-                add_text(slide, MARGIN_X, top_y, content_w, _tl_h, turno_label.upper(),
-                         size=13, bold=True, color=WF_WHITE_RGB, align=PP_ALIGN.CENTER)
-                top_y += _tl_h + int(Cm(0.3))
+                titulo = titulo[:-1] + [f"{titulo[-1]} ({turno_label.upper()})"]
+            if recursos_continuacion:
+                titulo = titulo[:-1] + [f"{titulo[-1]} (CONTINÚA)"]
+            L.titulo_frente(titulo)
 
-            BADGE_R = int(Cm(0.5))
-            # Título grande de la página: el nombre del nodo que REALMENTE
-            # tiene Acceso al Predio configurado en el hub (`acceso_node_label`
-            # — puede ser un Poste específico, no siempre el Subtramo), no el
-            # nombre del Subtramo a secas. Si el Subtramo no tiene Acceso al
-            # Predio habilitado en absoluto (`acceso_node_label` viene None),
-            # cae de vuelta al nombre del propio Subtramo — la página sigue
-            # necesitando un título aunque no haya nada de Acceso al Predio
-            # que mostrar.
-            subtramo_name = acceso_node_label or (subtramo_node or {}).get("name") or "Subtramo"
-
-            def _section_title(x: int, y: int, w: int, text: str) -> int:
-                add_text(slide, x, y, w, Cm(0.55), text.upper(), size=12, bold=True, color=READABLE_BRAND_RGB)
-                return y + Cm(0.6)
-
-            # ---- COLUMNA IZQUIERDA ------------------------------------------
-            # Título en 2 líneas (formato de referencia del cliente):
-            # "ESTACIÓN N." (chico) + nombre de la estación (grande) — ver
-            # la misma nota en draw_subtramo_summary_page (motor PDF).
-            y = top_y
-            _ordinal = _subtramo_ordinal.get((subtramo_node or {}).get("id"))
-            cx, cy = left_x + BADGE_R, y + BADGE_R
-            _ico_w = _wf_structure_icon(slide, cx, cy, BADGE_R)
-            _chico, _grande = _estacion_titulos(_ordinal, subtramo_name)
-            if _chico:
-                add_text(slide, left_x + _ico_w + Cm(0.3), y + int(BADGE_R * 0.1),
-                         col_w - _ico_w - Cm(0.3), Cm(0.5),
-                         _chico, size=12, bold=True, color=READABLE_BRAND_RGB)
-            add_text(slide, left_x + _ico_w + Cm(0.3), y + int(BADGE_R * 0.35) + Cm(0.42),
-                     col_w - _ico_w - Cm(0.3), Cm(0.8),
-                     _grande.upper() + ("  (CONTINÚA)" if recursos_continuacion else ""),
-                     size=17, bold=True, color=READABLE_BRAND_RGB)
-            y += Cm(1.8)
-            _wf_rect(slide, left_x, y, col_w, Pt(1.6), fill_rgb=BRAND_RGB)
-            y += Cm(0.35)
-
-            # --- Acceso al Predio -----------------------------------------------
-            # Se omite por completo si el coordinador no habilitó Acceso al
-            # Predio para esta ubicación en el hub (ver `mostrar_acceso_predio`
-            # / `_resolve_acceso_predio_node`) — antes se imprimía "Sin
-            # especificar" en TODOS los subtramos sin importar el hub.
+            y_act = 4.06
             if mostrar_acceso_predio and not continuacion:
-                # Ya no hace falta repetir el nombre del nodo aquí como
-                # subtítulo: es el título GRANDE de toda la slide (ver
-                # `subtramo_name` arriba, resuelto vía `acceso_node_label`).
-                y = _section_title(left_x, y, col_w, "Acceso al Predio")
-                box_h = Cm(1.0)
-                acceso_rgb = WF_ACCESO_COLORS.get((acceso_predio or "").strip().lower(), (0x94, 0xA3, 0xB8))
-                _wf_rect(slide, left_x, y, col_w, box_h, fill_rgb=acceso_rgb)
-                add_text(slide, left_x, y, col_w, box_h, (acceso_predio or "Sin especificar").strip().upper(),
-                         size=13, bold=True, color=WF_WHITE_RGB, align=PP_ALIGN.CENTER)
-                # FIX: se quita la nota de vigencia para calzar exacto con
-                # el formato de referencia del cliente — ver la misma nota
-                # en draw_subtramo_summary_page (motor PDF).
-                y += box_h + Cm(0.3)
+                L.texto(0.48, 4.06, 7.96, 0.8, [_titulo_seccion("ACCESO AL PREDIO", _REF_GUINDA_TITULO)])
+                estatus = (acceso_predio or "").strip()
+                texto, color = _ACCESO_REF.get(estatus.lower(), (estatus.upper() or "SIN ESPECIFICAR", "94A3B8"))
+                caja = L.rect(0.67, 4.92, 7.50, 0.63, color)
+                tf = caja.text_frame
+                tf.margin_top = tf.margin_bottom = 0
+                tf.paragraphs[0].alignment = PP_ALIGN.CENTER
+                run = tf.paragraphs[0].add_run()
+                run.text = texto
+                run.font.name = "Roboto"
+                run.font.size = L.pt(10)
+                run.font.bold = True
+                run.font.color.rgb = PRGBColor(255, 255, 255)
 
-                # --- Situación Social -------------------------------------------
-                y = _section_title(left_x, y, col_w, "Situación Social-Liberación Física del Predio")
-                situ_items = [ln.strip() for ln in (situacion_social or "").splitlines() if ln.strip()]
-                situ_h = Cm(3.2)
-                _wf_bullets(slide, left_x, y, col_w, situ_h, situ_items, max_items=4, font_size=10.5)
-                y += situ_h + Cm(0.2)
+                items = [ln.strip() for ln in (situacion_social or "").splitlines() if ln.strip()][:5]
+                items = items or ["Sin información registrada"]
+                n_lineas = sum(_ref_lineas(t, 15.0, 12) for t in items)
+                alto = 0.6 + n_lineas * 0.51
+                L.texto(0.38, 5.62, 16.1, alto,
+                        [_titulo_seccion("SITUACIÓN SOCIAL-LIBERACIÓN FÍSICA DEL PREDIO")]
+                        + [_vineta(t) for t in items])
+                y_act = max(7.13, 5.62 + alto + 0.3)
 
-            # --- Actividades ------------------------------------------------------
-            _acts_all = list(actividades or [])
-            _acts_resto: list = []
+            resto: list = []
             if not recursos_continuacion:
-                y = _section_title(left_x, y, col_w, "Se supervisa las siguientes actividades")
-                act_h = max(Cm(1.5), bottom_y - y)
-                _wf_bullets(slide, left_x, y, col_w, act_h, _acts_all, max_items=max(1, len(_acts_all)),
-                            font_size=10.5, resto_out=_acts_resto, empty_text="Sin actividades")
+                size, caben, resto = _actividades_que_caben(
+                    list(actividades or []) or ["Sin actividades"], 18.1 - y_act - 1.15)
+                L.texto(0.53, y_act, 16.08, max(1.2, 18.2 - y_act),
+                        [_titulo_seccion("SE SUPERVISA LAS SIGUIENTES ACTIVIDADES"), {"runs": [(" ", 12, False, "000000")]}]
+                        + [_vineta(a, size) for a in caben])
             if continuacion:
-                return _acts_resto
+                return resto
 
-            # ---- LÍNEA DIVISORIA VERTICAL (delgada, color de marca) ---------
-            _wf_rect(slide, divider_x, top_y, Pt(1.3), bottom_y - top_y, fill_rgb=BRAND_RGB)
-
-            # ---- COLUMNA DERECHA ---------------------------------------------
+            L.divisor()
             if not recursos_continuacion:
-                y = top_y
-                cx, cy = right_x + BADGE_R, y + BADGE_R
-                _wf_weather_icon(slide, cx, cy, BADGE_R)
-                add_text(slide, right_x + 2 * BADGE_R + Cm(0.3), y + int(BADGE_R * 0.35),
-                         col_w - 2 * BADGE_R - Cm(0.3), Cm(0.8),
-                         "ESTADO DEL TIEMPO", size=14, bold=True, color=READABLE_BRAND_RGB)
-                y += Cm(1.15)
-
+                L.icono("ref_tiempo")
+                L.texto(19.00, 2.72, 7.0, 0.9, [_titulo_seccion("ESTADO DEL TIEMPO", _REF_GUINDA_TITULO)])
                 w = weather or {}
-                temp = w.get("temperature_c")
-                wind = w.get("wind_kmh")
-                precip = w.get("precipitation_mm")
-                aqi = w.get("us_aqi")
-                # FIX: formato de referencia del cliente — una sola fila de 4
-                # columnas SIN bordes, etiqueta "Label:" en altas y bajas, y
-                # unidades/decimales exactos — ver la misma nota en
-                # draw_subtramo_summary_page (motor PDF).
-                cells = [
-                    ("Temperatura:", f"{temp:.0f}° C" if temp is not None else "—"),
-                    ("Viento:", f"{wind:.1f} km/hr." if wind is not None else "—"),
-                    ("Precipitación:", f"{precip:.1f} mm" if precip is not None else "—"),
-                    ("Calidad del aire:", f"{aqi:.1f} ICA" if aqi is not None else "—"),
-                ]
-                cell_w, cell_h = col_w // 4, Cm(1.1)
-                grid_top = y
-                for i, (label, val) in enumerate(cells):
-                    cx2 = right_x + i * cell_w
-                    add_text(slide, cx2, grid_top, cell_w - Cm(0.1), Cm(0.45),
-                             label, size=8.5, bold=True, color=WF_TEXT_RGB)
-                    add_text(slide, cx2, grid_top + Cm(0.42), cell_w - Cm(0.1), Cm(0.6),
-                             val, size=13, bold=True, color=WF_TEXT_RGB)
-                y = grid_top + cell_h + Cm(0.3)
-            else:
-                y = top_y
 
-            # --- Mini-tablas FUERZA DE TRABAJO | MAQUINARIA Y EQUIPO ------------
-            tbl_gutter = Cm(0.5)
-            tbl_w = (col_w - tbl_gutter) // 2
-            tbl_avail_h = bottom_y - y
+                def _v(clave, fmt):
+                    return fmt.format(w[clave]) if w.get(clave) is not None else "—"
 
-            def _draw_mini_table(x: int, y_top: int, w: int, title: str, rows: list, icon_kind: str,
-                                  col1_header: str = "RECURSO", clave: str = "personal",
-                                  total_forzado=None, n_ref: int = 0) -> None:
-                mini_r = int(Cm(0.4))
-                HEADER_H = Cm(0.75)
-                TOTAL_H = Cm(0.7)
-                MIN_ROW_H, MAX_ROW_H = Cm(0.55), Cm(0.8)
-                cx3, cy3 = x + mini_r, y_top + mini_r
-                if icon_kind == "person":
-                    _wf_person_icon(slide, cx3, cy3, mini_r)
-                else:
-                    _wf_gear_icon(slide, cx3, cy3, mini_r)
-                add_text(slide, x + 2 * mini_r + Cm(0.2), y_top + int(mini_r * 0.35),
-                         w - 2 * mini_r - Cm(0.2), Cm(0.6), title.upper(), size=10.5, bold=True, color=READABLE_BRAND_RGB)
-                yy = y_top + 2 * mini_r + Cm(0.15)
-                _wf_rect(slide, x, yy, w, HEADER_H, fill_rgb=BRAND_RGB)
-                pad = Cm(0.2)
-                name_w_cell = int(w * 0.68) - pad
-                qty_x = x + int(w * 0.68)
-                qty_w_cell = w - int(w * 0.68) - pad
-                add_text(slide, x + pad, yy, name_w_cell, HEADER_H, col1_header,
-                         size=9, bold=True, color=HEADER_TEXT_RGB, tight=True)
-                add_text(slide, qty_x, yy, qty_w_cell, HEADER_H, "CANTIDAD",
-                         size=9, bold=True, color=HEADER_TEXT_RGB, align=PP_ALIGN.RIGHT, tight=True)
-                yy += HEADER_H
-                total_qty = total_forzado if total_forzado is not None else sum(r["qty"] for r in rows)
-                # La altura de fila se reparte en el espacio libre (entre el mínimo
-                # y el máximo) para que nada se amontone; si aun así no caben
-                # todas las filas, el resto va a una slide de continuación.
-                espacio = tbl_avail_h - 2 * mini_r - Cm(0.15) - HEADER_H - TOTAL_H
-                # Ambas tablas usan la MISMA cantidad de renglones (la mayor de
-                # las dos) y la misma altura de fila: la de menos datos se
-                # completa con renglones vacíos para quedar alineadas.
-                n_prev = max(1, n_ref or 0, len(rows))
-                ROW_H = int(max(MIN_ROW_H, min(MAX_ROW_H, espacio / n_prev)))
-                max_rows = max(1, int(espacio / ROW_H))
-                shown = rows[:max_rows]
-                _sub_recursos_resto_pptx[clave] = list(rows[max_rows:])
-                overflow = 0
-                n_total = min(n_prev, max_rows)
-                for idx in range(n_total):
-                    r = shown[idx] if idx < len(shown) else None
-                    if idx % 2 == 1:
-                        _wf_rect(slide, x, yy, w, ROW_H, fill_rgb=WF_ZEBRA_TINT_RGB)
-                    if r is None:
-                        _wf_rect(slide, x, yy + ROW_H - Pt(0.75), w, Pt(0.75), fill_rgb=WF_BORDER_RGB)
-                        yy += ROW_H
-                        continue
-                    main, _ = _format_workforce_desc(r["desc"])
-                    main = main or "—"
-                    # Nombres largos: se reduce la letra para que quepan en 1-2 líneas.
-                    chars_por_linea = name_w_cell / Cm(0.17)
-                    fs = 9 if len(main) <= chars_por_linea else 8 if len(main) <= chars_por_linea * 1.15 else 7
-                    add_text(slide, x + pad, yy, name_w_cell, ROW_H, main, size=fs, color=WF_TEXT_RGB, tight=True)
-                    add_text(slide, qty_x, yy, qty_w_cell, ROW_H, str(r["qty"]), size=9, bold=True,
-                             color=READABLE_BRAND_RGB, align=PP_ALIGN.RIGHT, tight=True)
-                    _wf_rect(slide, x, yy + ROW_H - Pt(0.75), w, Pt(0.75), fill_rgb=WF_BORDER_RGB)
-                    yy += ROW_H
-                if overflow > 0:
-                    add_text(slide, x + pad, yy, w - 2 * pad, ROW_H, f"+ {overflow} más…", size=8, italic=True,
-                             color=WF_MUTED_RGB, tight=True)
-                    yy += ROW_H
-                _wf_rect(slide, x, yy, w, TOTAL_H, fill_rgb=WF_TOTAL_TINT_RGB)
-                _wf_rect(slide, x, yy, w, Pt(1.6), fill_rgb=BRAND_RGB)
-                add_text(slide, x + pad, yy, int(w * 0.5), TOTAL_H, "TOTAL", size=10, bold=True,
-                         color=READABLE_BRAND_RGB, tight=True)
-                add_text(slide, qty_x, yy, qty_w_cell, TOTAL_H, str(total_qty), size=10, bold=True,
-                         color=READABLE_BRAND_RGB, align=PP_ALIGN.RIGHT, tight=True)
+                for x, ancho, etiqueta, valor, unidad in (
+                    (17.37, 3.60, "Temperatura:", _v("temperature_c", "{:02.0f}"), "°  C"),
+                    (20.96, 2.85, "Viento:", _v("wind_kmh", "{:.1f}"), " km/hr."),
+                    (24.79, 3.76, "Precipitación:", _v("precipitation_mm", "{:.1f}"), "  mm"),
+                    (28.94, 4.34, "Calidad del aire:", _v("us_aqi", "{:.1f}"), " ICA"),
+                ):
+                    L.texto(x, 3.95, ancho, 1.2, [
+                        {"runs": [(etiqueta, 10.5, True, "000000")]},
+                        {"runs": [(valor, 10.5, True, "000000"),
+                                  (unidad if valor != "—" else "", 10, False, "000000")]},
+                    ], align="c")
+            L.encabezado_recursos(5.66, 5.32, 5.55)
 
-            _tp, _tm = totales if totales else (None, None)
-            _n_ref = max(len(personal_rows), len(maquinaria_rows))
-            _draw_mini_table(right_x, y, tbl_w, "Fuerza de Trabajo", personal_rows, "person", col1_header="PERSONAL",
-                             clave="personal", total_forzado=_tp, n_ref=_n_ref)
-            _draw_mini_table(right_x + tbl_w + tbl_gutter, y, tbl_w, "Maquinaria y Equipo", maquinaria_rows, "gear",
-                              col1_header="MAQUINARIA Y EQUIPO", clave="maquinaria", total_forzado=_tm, n_ref=_n_ref)
-            if _sub_recursos_resto_pptx["personal"] or _sub_recursos_resto_pptx["maquinaria"]:
-                _sub_recursos_resto_pptx["totales"] = (
-                    _tp if _tp is not None else sum(r["qty"] for r in personal_rows),
-                    _tm if _tm is not None else sum(r["qty"] for r in maquinaria_rows),
-                )
-            return _acts_resto
+            if pares is None:
+                pares = _alinear_operadores(personal_rows, maquinaria_rows)
+            tot_p, tot_m = totales if totales else (
+                sum(r["qty"] for r in personal_rows), sum(r["qty"] for r in maquinaria_rows))
+            sobran = L.recursos(6.94, pares, tot_p, tot_m, min_filas=17, alto_enc=0.54, alto_fila=0.46)
+            _sub_recursos_resto_pptx["pares"] = sobran
+            if sobran:
+                _sub_recursos_resto_pptx["totales"] = (tot_p, tot_m)
+            return resto
 
         _POSTE_ESTATUS_LABEL_PPTX = {
-            "sin_iniciar": "Sin iniciar", "en_proceso": "En proceso", "concluido": "Concluido",
+            "sin_iniciar": "Sin iniciar", "en_proceso": "en proceso", "concluido": "concluido",
             "cambio_trayectoria": "Cambio de trayectoria",
         }
 
         def draw_intertramo_summary_slide(intertramo_node: dict, personal_rows: list, maquinaria_rows: list,
                                            actividades: list, situacion_social: Optional[str],
                                            postes: list, mostrar_situacion: bool = True) -> None:
-            """Slide de resumen por Subtramo tipo INTERTRAMO — MISMO layout de
-            2 columnas que `draw_subtramo_summary_slide` (formato de
-            referencia del cliente, ver `draw_intertramo_summary_page` en el
-            motor PDF): IZQUIERDA título (sin badge de Acceso al Predio ni
-            ordinal — los Intertramos no se numeran) + Situación Social
-            plural + tabla ACTIVIDAD EN POSTES (TODOS los postes, sin
-            truncar salvo que de plano no quepan) + "Se supervisa las
-            siguientes actividades". DERECHA: mini-tablas Fuerza de
-            Trabajo/Maquinaria y Equipo a TODO lo alto (sin Estado del
-            Tiempo). Separadas por línea vertical a todo lo alto."""
-            slide = _clone_membrete()
+            """Slide "INFORMACIÓN PARTICULAR" de un Intertramo, con las
+            posiciones del informe de referencia: situación social, tabla
+            ACTIVIDAD EN POSTES y actividades a la izquierda; Fuerza de trabajo
+            y Maquinaria a la derecha."""
+            L = _RefLienzo(_clone_membrete(), SW, SH)
+            titulo = _titulo_ref(intertramo_node)
+            L.titulo_frente(titulo)
 
-            MARGIN_X = Cm(1.5)
-            GUTTER = Cm(0.9)
-            content_w = SW - 2 * MARGIN_X
-            col_w = int((content_w - GUTTER) / 2)
-            left_x = MARGIN_X
-            right_x = MARGIN_X + col_w + GUTTER
-            divider_x = MARGIN_X + col_w + int(GUTTER / 2)
-            top_y = TOP_MARGIN
-            bottom_y = SH - BOTTOM_MARGIN
-
-            BADGE_R = int(Cm(0.5))
-            intertramo_name = (intertramo_node or {}).get("name") or "Intertramo"
-
-            def _section_title(x: int, y: int, w: int, text: str) -> int:
-                add_text(slide, x, y, w, Cm(0.55), text.upper(), size=12, bold=True, color=READABLE_BRAND_RGB)
-                return y + Cm(0.6)
-
-            # ---- COLUMNA IZQUIERDA: título (sin ordinal — los Intertramos no
-            # se numeran, ver `draw_intertramo_summary_page`) ----------------
-            y = top_y
-            cx, cy = left_x + BADGE_R, y + BADGE_R
-            _ico_w = _wf_structure_icon(slide, cx, cy, BADGE_R)
-            add_text(slide, left_x + _ico_w + Cm(0.3), y + int(BADGE_R * 0.1),
-                     col_w - _ico_w - Cm(0.3), Cm(0.5),
-                     "INTERTRAMO", size=12, bold=True, color=READABLE_BRAND_RGB)
-            add_text(slide, left_x + _ico_w + Cm(0.3), y + int(BADGE_R * 0.35) + Cm(0.42),
-                     col_w - _ico_w - Cm(0.3), Cm(0.8),
-                     intertramo_name.upper(), size=17, bold=True, color=READABLE_BRAND_RGB)
-            y += Cm(1.8)
-            _wf_rect(slide, left_x, y, col_w, Pt(1.6), fill_rgb=BRAND_RGB)
-            y += Cm(0.35)
-
-            # --- Situación Social (plural) ---------------------------------------
+            y_postes = 3.43
             if mostrar_situacion:
-                y = _section_title(left_x, y, col_w, "Situación Social-Liberación Física de Predios")
-                situ_items = [ln.strip() for ln in (situacion_social or "").splitlines() if ln.strip()]
-                situ_h = Cm(1.8)
-                _wf_bullets(slide, left_x, y, col_w, situ_h, situ_items, max_items=3, font_size=10)
-                y += situ_h + Cm(0.2)
+                items = [ln.strip() for ln in (situacion_social or "").splitlines() if ln.strip()][:3]
+                items = items or ["Sin información registrada"]
+                alto = 0.55 + sum(_ref_lineas(t, 15.0, 12) for t in items) * 0.51
+                L.texto(0.44, 3.43, 16.1, alto,
+                        [_titulo_seccion("SITUACIÓN SOCIAL-LIBERACIÓN FÍSICA DE PREDIOS", _REF_GUINDA_TITULO)]
+                        + [_vineta(t) for t in items])
+                y_postes = max(4.61, 3.43 + alto + 0.05)
+            L.texto(0.38, y_postes, 16.27, 0.8, [_titulo_seccion("ACTIVIDAD EN POSTES", _REF_GUINDA_TITULO)])
 
-            # --- Actividad en Postes (tabla dentro de la columna izquierda,
-            # TODOS los hijos directos del Intertramo) ----------------------
-            y = _section_title(left_x, y, col_w, "Actividad en Postes")
+            acts = list(actividades or []) or ["Sin actividades"]
+            reserva = 1.9 if len(acts) <= 1 else 2.8
+            y_tabla = y_postes + 0.82
+            disponible = max(1.5, 18.1 - y_tabla - 0.89 - reserva)
+            anchos = [1.64, 2.38, 2.79, 2.88, 2.88, 3.32]
+            filas = [[
+                re.sub(r"(?i)^\s*poste\s+", "", p.get("name") or "") or "—", p.get("ubicacion") or "—",
+                *[_POSTE_ESTATUS_LABEL_PPTX.get(p.get(c), "Sin iniciar")
+                  for c in ("estatus_pilas", "estatus_cabezal", "estatus_fuste", "estatus_poste")],
+            ] for p in postes]
+            hay_largo = any("Cambio de trayectoria" in f for f in filas)
+            if hay_largo and len(filas) > 6:
+                filas = [[_ESTATUS_CORTO.get(t, t) for t in f] for f in filas]
+                hay_largo = False
+            alto_fila, letra = (0.86 if hay_largo else 0.48), 10.5
+            if filas and len(filas) * alto_fila > disponible:
+                alto_fila, letra = max(0.38, min(alto_fila, disponible / len(filas))), 8.5
+            de_mas = 0
+            maximo = max(1, int(disponible / alto_fila))
+            if len(filas) > maximo:
+                de_mas = len(filas) - (maximo - 1)
+                filas = filas[:maximo - 1]
 
-            POSTE_COLS = ["POSTE", "UBICACIÓN", "PILAS", "CABEZAL", "FUSTE", "POSTE"]
-            POSTE_FRACS = [0.14, 0.17, 0.17, 0.17, 0.17, 0.18]  # 1ª columna: que "Poste S4" no se parta
-            poste_col_w = [int(col_w * f) for f in POSTE_FRACS]
-            # Reserva mínima para "Se supervisa las siguientes actividades",
-            # que sigue debajo de esta tabla EN LA MISMA COLUMNA IZQUIERDA.
-            MIN_BOTTOM_RESERVE = Cm(1.9) if len(actividades or []) <= 1 else Cm(2.6)
-            postes_avail_h = max(Cm(2.0), (bottom_y - y) - MIN_BOTTOM_RESERVE)
-            POSTE_PAD = int(Cm(0.07))
+            enc = {"fill": "990033", "color": "FFFFFF", "bold": True, "size": 10}
+            celdas = [[dict(enc, t="POSTE", fill="A50021", size=11), dict(enc, t="UBICACIÓN"),
+                       dict(enc, t="PILAS"), dict(enc, t="CABEZAL", size=11), dict(enc, t="FUSTE"),
+                       dict(enc, t="POSTE")]]
+            for f in filas:
+                celdas.append([{"t": f[0], "size": min(11, letra + 0.5), "bold": True}]
+                              + [{"t": t, "size": letra} for t in f[1:]])
+            if not postes:
+                celdas.append([{"t": "Sin postes registrados", "span": 6}] + [{}] * 5)
+            elif de_mas:
+                celdas.append([{"t": f"+ {de_mas} más…", "span": 6, "size": letra}] + [{}] * 5)
+            altos = [0.89] + [alto_fila] * (len(celdas) - 1)
+            L.tabla(0.69, y_tabla, anchos, altos, celdas, borde=_REF_BORDE_PUNTEADO, punteado=True, margen=0.03)
 
-            def _poste_row_vals(p: dict) -> list:
-                return [
-                    p.get("name") or "—", p.get("ubicacion") or "—",
-                    _POSTE_ESTATUS_LABEL_PPTX.get(p.get("estatus_pilas"), "Sin iniciar"),
-                    _POSTE_ESTATUS_LABEL_PPTX.get(p.get("estatus_cabezal"), "Sin iniciar"),
-                    _POSTE_ESTATUS_LABEL_PPTX.get(p.get("estatus_fuste"), "Sin iniciar"),
-                    _POSTE_ESTATUS_LABEL_PPTX.get(p.get("estatus_poste"), "Sin iniciar"),
-                ]
+            y_act = y_tabla + sum(altos) + 0.2
+            size, caben, resto = _actividades_que_caben(acts, max(0.5, 18.1 - y_act - 0.65))
+            if resto:
+                caben = caben[:-1] + [f"{caben[-1]}  (+ {len(resto)} más…)"]
+            L.texto(0.53, y_act, 15.81, max(0.9, 18.2 - y_act),
+                    [_titulo_seccion("SE SUPERVISA LAS SIGUIENTES ACTIVIDADES")] + [_vineta(a, size) for a in caben])
 
-            def _poste_layout(size: float, filas: list, con_extra: bool) -> tuple:
-                """(alto del encabezado, [alto de cada fila], alto total) con la
-                letra `size`: cada fila crece con su texto más largo (un
-                "Cambio de trayectoria" ocupa 2 líneas) y no se encima."""
-                lead = int(size * 1.2 * 12700)
-                header_h = lead + 2 * POSTE_PAD
-                hs = [max(_pptx_texto_lineas(t, w, size) for t, w in zip(f, poste_col_w)) * lead + 2 * POSTE_PAD
-                      for f in filas]
-                extra = (lead + 2 * POSTE_PAD) if (con_extra or not filas) else 0
-                return header_h, hs, header_h + sum(hs) + extra
-
-            filas_postes = [_poste_row_vals(p) for p in postes]
-            filas_cortas = [[_ESTATUS_CORTO.get(t, t) for t in f] for f in filas_postes]
-            POSTE_FONT_SIZE, rows_to_draw, postes_overflow = 7.5, filas_cortas, 0
-            # Estatus completos con letra grande; si no caben, abreviados
-            # ("Cambio tray.", una línea); recién al final se recorta con "+N más".
-            for _size, _cortas in ((11, False), (10, False), (9, False), (11, True), (10, True), (9, True),
-                                   (8, True), (7.5, True)):
-                _filas = filas_cortas if _cortas else filas_postes
-                if _poste_layout(_size, _filas, False)[2] <= postes_avail_h:
-                    POSTE_FONT_SIZE, rows_to_draw = _size, _filas
+            L.divisor()
+            pares = _alinear_operadores(personal_rows, maquinaria_rows)
+            tot_p = sum(r["qty"] for r in personal_rows)
+            tot_m = sum(r["qty"] for r in maquinaria_rows)
+            while True:
+                L.encabezado_recursos(4.31, 3.98, 4.21)
+                sobran = L.recursos(5.43, pares, tot_p, tot_m, min_filas=10, alto_enc=0.65, alto_fila=0.55)
+                if not sobran or len(sobran) >= len(pares):
                     break
-            else:
-                _n = len(filas_cortas)
-                while _n > 1 and _poste_layout(7.5, filas_cortas[:_n], True)[2] > postes_avail_h:
-                    _n -= 1
-                rows_to_draw = filas_cortas[:max(_n, 1)]
-                postes_overflow = len(filas_cortas) - len(rows_to_draw)
-            POSTE_HEADER_H, _row_hs, _ = _poste_layout(POSTE_FONT_SIZE, rows_to_draw, postes_overflow > 0)
-            POSTE_ROW_H = int(POSTE_FONT_SIZE * 1.2 * 12700) + 2 * POSTE_PAD  # fila de una línea
-
-            table_top = y
-            xx = left_x
-            for i, h in enumerate(POSTE_COLS):
-                _wf_rect(slide, xx, table_top, poste_col_w[i], POSTE_HEADER_H, fill_rgb=BRAND_RGB,
-                         line_rgb=WF_BORDER_RGB, line_pt=0.5)
-                add_text(slide, xx, table_top, poste_col_w[i], POSTE_HEADER_H, h,
-                         size=min(POSTE_FONT_SIZE, 9), bold=True, color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER)
-                xx += poste_col_w[i]
-            yy = table_top + POSTE_HEADER_H
-
-            if not rows_to_draw:
-                # Un solo renglón a todo lo ancho (partido en 6 celdas el
-                # mensaje se encajonaba en la 1ª columna y pisaba el título de abajo).
-                _wf_rect(slide, left_x, yy, col_w, POSTE_ROW_H, line_rgb=WF_BORDER_RGB, line_pt=0.5)
-                add_text(slide, left_x, yy, col_w, POSTE_ROW_H, "Sin postes registrados", size=POSTE_FONT_SIZE,
-                         italic=True, color=WF_MUTED_RGB, align=PP_ALIGN.CENTER)
-                yy += POSTE_ROW_H
-            for ridx, vals in enumerate(rows_to_draw):
-                row_h = _row_hs[ridx]
-                if ridx % 2 == 1:
-                    _wf_rect(slide, left_x, yy, col_w, row_h, fill_rgb=WF_ZEBRA_TINT_RGB)
-                xx = left_x
-                for i, val in enumerate(vals):
-                    _wf_rect(slide, xx, yy, poste_col_w[i], row_h, line_rgb=WF_BORDER_RGB, line_pt=0.5)
-                    add_text(slide, xx, yy, poste_col_w[i], row_h, val, size=POSTE_FONT_SIZE, color=WF_TEXT_RGB,
-                             align=PP_ALIGN.CENTER)
-                    xx += poste_col_w[i]
-                yy += row_h
-            if postes_overflow > 0:
-                add_text(slide, left_x, yy, col_w, POSTE_ROW_H, f"+ {postes_overflow} más…",
-                         size=POSTE_FONT_SIZE, italic=True, color=WF_MUTED_RGB)
-                yy += POSTE_ROW_H
-            table_bottom_y = yy + Cm(0.2)
-
-            # --- Se supervisa las siguientes actividades (sigue debajo de la
-            # tabla, en la misma columna izquierda) -----------------------
-            y2 = _section_title(left_x, table_bottom_y, col_w, "Se supervisa las siguientes actividades")
-            act_h = max(Cm(1.0), bottom_y - y2)
-            _wf_bullets(slide, left_x, y2, col_w, act_h, actividades or [], max_items=6, font_size=10.5, empty_text="Sin actividades")
-
-            # ---- LÍNEA DIVISORIA VERTICAL — a TODO lo alto de la slide, igual
-            # que en `draw_subtramo_summary_slide` (no solo bajo la tabla) ----
-            _wf_rect(slide, divider_x, top_y, Pt(1.3), bottom_y - top_y, fill_rgb=BRAND_RGB)
-
-            # ---- COLUMNA DERECHA: Fuerza de Trabajo / Maquinaria y Equipo a
-            # TODO lo alto (sin Estado del Tiempo) --------------------------
-            y3 = top_y
-            tbl_gutter = Cm(0.5)
-            tbl_w = (col_w - tbl_gutter) // 2
-            tbl_avail_h = bottom_y - y3
-
-            def _draw_mini_table2(x: int, y_top: int, w: int, title: str, rows: list, icon_kind: str,
-                                  col1_header: str = "RECURSO", n_ref: int = 0) -> None:
-                mini_r = int(Cm(0.4))
-                HEADER_H = Cm(0.75)
-                TOTAL_H = Cm(0.7)
-                MIN_ROW_H, MAX_ROW_H = Cm(0.55), Cm(0.8)
-                cx3, cy3 = x + mini_r, y_top + mini_r
-                if icon_kind == "person":
-                    _wf_person_icon(slide, cx3, cy3, mini_r)
-                else:
-                    _wf_gear_icon(slide, cx3, cy3, mini_r)
-                add_text(slide, x + 2 * mini_r + Cm(0.2), y_top + int(mini_r * 0.35),
-                         w - 2 * mini_r - Cm(0.2), Cm(0.6), title.upper(), size=10.5, bold=True, color=READABLE_BRAND_RGB)
-                yy = y_top + 2 * mini_r + Cm(0.15)
-                _wf_rect(slide, x, yy, w, HEADER_H, fill_rgb=BRAND_RGB)
-                pad = Cm(0.2)
-                name_w_cell = int(w * 0.68) - pad
-                qty_x = x + int(w * 0.68)
-                qty_w_cell = w - int(w * 0.68) - pad
-                add_text(slide, x + pad, yy, name_w_cell, HEADER_H, col1_header,
-                         size=9, bold=True, color=HEADER_TEXT_RGB, tight=True)
-                add_text(slide, qty_x, yy, qty_w_cell, HEADER_H, "CANTIDAD",
-                         size=9, bold=True, color=HEADER_TEXT_RGB, align=PP_ALIGN.RIGHT, tight=True)
-                yy += HEADER_H
-                total_qty = sum(r["qty"] for r in rows)
-                # La altura de fila se reparte en el espacio libre (entre el mínimo
-                # y el máximo) para que nada se amontone; si aun así no caben
-                # todas las filas, se corta con "+N más". Ambas tablas usan la
-                # MISMA cantidad de renglones (la mayor), completando con vacíos.
-                espacio = tbl_avail_h - 2 * mini_r - Cm(0.15) - HEADER_H - TOTAL_H
-                n_prev = max(1, n_ref or 0, len(rows))
-                ROW_H = int(max(MIN_ROW_H, min(MAX_ROW_H, espacio / n_prev)))
-                max_rows = max(1, int(espacio / ROW_H))
-                shown = rows[:max_rows - 1] if len(rows) > max_rows else rows
-                overflow = len(rows) - len(shown)
-                n_total = min(n_prev, max_rows) if overflow == 0 else len(shown)
-                for idx in range(n_total):
-                    r = shown[idx] if idx < len(shown) else None
-                    if idx % 2 == 1:
-                        _wf_rect(slide, x, yy, w, ROW_H, fill_rgb=WF_ZEBRA_TINT_RGB)
-                    if r is None:
-                        _wf_rect(slide, x, yy + ROW_H - Pt(0.75), w, Pt(0.75), fill_rgb=WF_BORDER_RGB)
-                        yy += ROW_H
-                        continue
-                    main, _ = _format_workforce_desc(r["desc"])
-                    main = main or "—"
-                    # Nombres largos: se reduce la letra para que quepan en 1-2 líneas.
-                    chars_por_linea = name_w_cell / Cm(0.17)
-                    fs = 9 if len(main) <= chars_por_linea else 8 if len(main) <= chars_por_linea * 1.15 else 7
-                    add_text(slide, x + pad, yy, name_w_cell, ROW_H, main, size=fs, color=WF_TEXT_RGB, tight=True)
-                    add_text(slide, qty_x, yy, qty_w_cell, ROW_H, str(r["qty"]), size=9, bold=True,
-                             color=READABLE_BRAND_RGB, align=PP_ALIGN.RIGHT, tight=True)
-                    _wf_rect(slide, x, yy + ROW_H - Pt(0.75), w, Pt(0.75), fill_rgb=WF_BORDER_RGB)
-                    yy += ROW_H
-                if overflow > 0:
-                    add_text(slide, x + pad, yy, w - 2 * pad, ROW_H, f"+ {overflow} más…", size=8, italic=True,
-                             color=WF_MUTED_RGB, tight=True)
-                    yy += ROW_H
-                _wf_rect(slide, x, yy, w, TOTAL_H, fill_rgb=WF_TOTAL_TINT_RGB)
-                _wf_rect(slide, x, yy, w, Pt(1.6), fill_rgb=BRAND_RGB)
-                add_text(slide, x + pad, yy, int(w * 0.5), TOTAL_H, "TOTAL", size=10, bold=True,
-                         color=READABLE_BRAND_RGB, tight=True)
-                add_text(slide, qty_x, yy, qty_w_cell, TOTAL_H, str(total_qty), size=10, bold=True,
-                         color=READABLE_BRAND_RGB, align=PP_ALIGN.RIGHT, tight=True)
-
-            _n_ref2 = max(len(personal_rows), len(maquinaria_rows))
-            _draw_mini_table2(right_x, y3, tbl_w, "Fuerza de Trabajo", personal_rows, "person", col1_header="PERSONAL",
-                              n_ref=_n_ref2)
-            _draw_mini_table2(right_x + tbl_w + tbl_gutter, y3, tbl_w, "Maquinaria y Equipo", maquinaria_rows, "gear",
-                               col1_header="MAQUINARIA Y EQUIPO", n_ref=_n_ref2)
+                pares = sobran
+                L = _RefLienzo(_clone_membrete(), SW, SH)
+                L.titulo_frente(titulo[:-1] + [f"{titulo[-1]} (CONTINÚA)"])
+                L.divisor()
 
         _emitted_recuento_general_title = False
 
@@ -40153,7 +40652,7 @@ async def export_reports_pptx(
                 return max(ROW_H, int(lineas * ROW_FONT * 1.2 * 12700) + Cm(0.35))
 
             def _draw_big_table(x: int, y_top: int, title: str, items: list, draw_total: bool, total_qty,
-                                 tiene_poste: bool) -> int:
+                                 tiene_poste: bool, altos_fila: list) -> int:
                 # Con columna POSTE (nivel de agregación por encima de hoja —
                 # ver `_recuento_general_by_nodo`) el ancho se reparte en 3
                 # franjas (POSTE/desc/CANT.), sin ella en 2 (histórico).
@@ -40175,9 +40674,11 @@ async def export_reports_pptx(
                          align=PP_ALIGN.RIGHT)
                 yy = y_top + HEADER_H
                 for idx, r in enumerate(items):
-                    row_h = _row_alto(r, tiene_poste)
-                    if idx % 2 == 1:
-                        _wf_rect(slide, x, yy, tbl_w, row_h, fill_rgb=WF_ZEBRA_TINT_RGB)
+                    row_h = altos_fila[idx] if idx < len(altos_fila) else ROW_H
+                    if r is None:  # hueco para que el operador quede junto a su equipo
+                        _wf_rect(slide, x, yy + row_h - Pt(0.9), tbl_w, Pt(0.9), fill_rgb=WF_BORDER_RGB)
+                        yy += row_h
+                        continue
                     if tiene_poste:
                         add_text(slide, x + Cm(0.2), yy + Cm(0.12), int(tbl_w * (name_x0 - poste_x0)) - Cm(0.3),
                                  ROW_H - Cm(0.2), str(r.get("poste") or "—"), size=ROW_FONT - 2, color=WF_MUTED_RGB)
@@ -40236,13 +40737,15 @@ async def export_reports_pptx(
                 maquinaria_rows_e = entry.get("maquinaria") or []
                 personal_total = sum(r["qty"] for r in personal_rows_e)
                 maquinaria_total = sum(r["qty"] for r in maquinaria_rows_e)
-                n_total = max(len(personal_rows_e), len(maquinaria_rows_e))
+                pares_e = _alinear_operadores(personal_rows_e, maquinaria_rows_e)
+                personal_rows_e = [p for p, _ in pares_e]
+                maquinaria_rows_e = [m for _, m in pares_e]
+                n_total = len(pares_e)
 
                 title_reserved = Cm(1.3) if not _emitted_recuento_general_title else Cm(0)
                 subtitle_reserved = Cm(1.0) + (Cm(0.8) if show_path else Cm(0))
                 avail_h = (SH - BOTTOM_MARGIN) - TOP_MARGIN - title_reserved - subtitle_reserved - HEADER_H - TOTAL_H
-                alto_p = [_row_alto(r, tiene_poste) for r in personal_rows_e]
-                alto_m = [_row_alto(r, tiene_poste) for r in maquinaria_rows_e]
+                altos = [max(_row_alto(r, tiene_poste) if r else ROW_H for r in par) for par in pares_e]
 
                 idx = 0
                 page_in_nodo = 0
@@ -40268,33 +40771,27 @@ async def export_reports_pptx(
 
                     # Pagina por ALTO real: las dos tablas llevan las mismas filas
                     # por hoja y ninguna puede pasar del área disponible.
-                    chunk_end, acum_p, acum_m = idx, 0, 0
+                    chunk_end, acum = idx, 0
                     while chunk_end < n_total:
-                        ap = alto_p[chunk_end] if chunk_end < len(alto_p) else 0
-                        am = alto_m[chunk_end] if chunk_end < len(alto_m) else 0
-                        if chunk_end > idx and (acum_p + ap > avail_h or acum_m + am > avail_h):
+                        if chunk_end > idx and acum + altos[chunk_end] > avail_h:
                             break
-                        acum_p += ap
-                        acum_m += am
+                        acum += altos[chunk_end]
                         chunk_end += 1
                     is_last_chunk = chunk_end >= n_total
                     _draw_big_table(pair_x, y, "Personal", personal_rows_e[idx:chunk_end], is_last_chunk,
-                                     personal_total, tiene_poste)
+                                     personal_total, tiene_poste, altos[idx:chunk_end])
                     _draw_big_table(pair_x + tbl_w + tbl_gutter, y, "Maquinaria y Equipo",
-                                     maquinaria_rows_e[idx:chunk_end], is_last_chunk, maquinaria_total, tiene_poste)
+                                     maquinaria_rows_e[idx:chunk_end], is_last_chunk, maquinaria_total, tiene_poste,
+                                     altos[idx:chunk_end])
 
                     idx = chunk_end
 
         def _emit_resumen_frentes_slides() -> None:
-            """Slides "RECURSOS GENERALES DE LA OBRA" (formato de los reportes de
-            referencia, últimas diapositivas), con los subtítulos FUERZA DE
-            TRABAJO y MAQUINARIA Y EQUIPO sobre cada tabla: a la izquierda FRENTE /
-            CANTIDAD (personas) y a la derecha ESTACIÓN / MAQUINARIA Y
-            EQUIPO / CANTIDAD, con una fila por Estación e Intertramo en el
-            orden del árbol (incluidos los frentes sin actividad: "0
-            Personas" / "Sin equipo") y el TOTAL general en la última
-            diapositiva. Sale del mismo consolidado por Subtramo que las
-            páginas de resumen (`resource_consolidated_by_subtramo`)."""
+            """Slides finales "RECURSOS GENERALES DE LA OBRA" con el formato de
+            referencia: una con FUERZA DE TRABAJO (FRENTE / CANTIDAD, tabla
+            centrada) y otra con MAQUINARIA Y EQUIPO (dos tablas gemelas, cada
+            una con su total). Una fila por Estación e Intertramo en el orden
+            del árbol, incluidos los frentes sin actividad."""
             frentes_nodes = sorted(
                 (n for n in nodes_by_id.values() if n.get("depth") == 1),
                 key=lambda n: _nodo_key(n),
@@ -40304,102 +40801,90 @@ async def export_reports_pptx(
             filas = []
             n_est = 0
             for n in frentes_nodes:
-                es_inter = _nodo_es_intertramo(n)
-                if es_inter:
+                if _nodo_es_intertramo(n):
                     etiqueta = re.sub(r"(?i)^\s*inter\s*-?\s*tramo\s*", "", n.get("name") or "").strip() or (n.get("name") or "—")
-                    etiqueta = etiqueta.upper()
+                    m = re.match(r"(?i)^e?(\d+[a-z]?)\s*-\s*e?(\d+[a-z]?)$", etiqueta)
+                    etiqueta = f"E{m.group(1)}-E{m.group(2)}".upper() if m else etiqueta.upper()
                 else:
                     n_est += 1
                     etiqueta = str(n_est)
                 cons = resource_consolidated_by_subtramo.get(n["id"]) or {}
                 personas = sum(r["qty"] for r in (cons.get("personal") or []))
                 equipos_rows = cons.get("maquinaria") or []
-                equipos_qty = sum(r["qty"] for r in equipos_rows)
                 nombres: list = []
                 for r in equipos_rows:
                     main, _ = _format_workforce_desc(r["desc"])
                     main = (main or r["desc"] or "").strip()
                     if main and main not in nombres:
                         nombres.append(main)
-                texto = ", ".join(nombres) if nombres else "Sin equipo"
-                if len(texto) > 120:
-                    texto = texto[:117].rstrip(", ") + "…"
-                filas.append({
-                    "etiqueta": etiqueta, "personas": personas, "equipos": texto, "equipos_qty": equipos_qty,
-                })
+                texto = (", ".join(nombres).rstrip(".") + ".") if nombres else "Sin equipo."
+                filas.append({"etiqueta": etiqueta, "personas": personas, "equipos": texto,
+                              "equipos_qty": sum(r["qty"] for r in equipos_rows)})
             if not any(f["personas"] or f["equipos_qty"] for f in filas):
                 return  # sin actividad en ningún frente: no se imprime una hoja en blanco
             _indice_mark("resumen_frentes", "Recursos generales de la obra")
 
-            MARGIN_X = Cm(1.5)
-            content_w = SW - 2 * MARGIN_X
-            gutter = Cm(0.8)
-            left_w = int((content_w - gutter) * 0.36)
-            right_w = content_w - gutter - left_w
-            HEADER_H = Cm(1.0)
-            ROW_H = Cm(1.0)
-            TOTAL_H = Cm(1.0)
-            title_h = Cm(0) if tpl_master_slide is not None else Cm(1.6)  # con membrete el título va en la banda
-            SUB_H = Cm(1.3)  # subtítulo con ícono sobre cada tabla
-            avail_h = (SH - BOTTOM_MARGIN) - TOP_MARGIN - title_h - SUB_H - HEADER_H - TOTAL_H
-            rows_per_slide = max(1, int(avail_h / ROW_H))
-            total_personas = sum(f["personas"] for f in filas)
-            total_equipos = sum(f["equipos_qty"] for f in filas)
+            enc = {"fill": _REF_GUINDA, "color": "FFFFFF", "bold": True}
 
-            def _cell(slide, x, y, w, h, text, *, bold=False, fill=None, color=None, size=11, align=PP_ALIGN.CENTER):
-                _wf_rect(slide, x, y, w, h, fill_rgb=fill or WF_WHITE_RGB, line_rgb=WF_BORDER_RGB, line_pt=0.75)
-                add_text(slide, x, y, w, h, text, size=size, bold=bold, color=color or WF_TEXT_RGB, align=align)
-
-            paginas = [filas[i:i + rows_per_slide] for i in range(0, len(filas), rows_per_slide)]
-            for pi, pagina in enumerate(paginas):
-                is_last = pi == len(paginas) - 1
-                _banda_actual[0] = "RECURSOS GENERALES DE LA OBRA" + ("" if pi == 0 else " (continúa)")
-                slide = _clone_membrete()
-                y0 = TOP_MARGIN - (Cm(0.6) if tpl_master_slide is not None else Cm(0))
+            def _titulo_sin_membrete(L) -> None:
+                # Con plantilla el título va en la banda; sin ella se escribe aquí.
                 if tpl_master_slide is None:
-                    add_text(slide, MARGIN_X, y0, content_w, Cm(1.3),
-                             "RECURSOS GENERALES DE LA OBRA" + ("" if pi == 0 else " (continúa)"),
-                             size=28, bold=True, color=READABLE_BRAND_RGB, align=PP_ALIGN.CENTER)
-                y = y0 + title_h
-                lx, rx = MARGIN_X, MARGIN_X + left_w + gutter
-                icon_r = int(Cm(0.45))
-                for ix, titulo_tbl, es_persona in ((lx, "FUERZA DE TRABAJO", True), (rx, "MAQUINARIA Y EQUIPO", False)):
-                    if es_persona:
-                        _wf_person_icon(slide, ix + icon_r, y + icon_r, icon_r)
-                    else:
-                        _wf_gear_icon(slide, ix + icon_r, y + icon_r, icon_r)
-                    add_text(slide, ix + 2 * icon_r + Cm(0.25), y + Cm(0.05), (left_w if es_persona else right_w) - 2 * icon_r - Cm(0.25),
-                             Cm(0.9), titulo_tbl, size=14, bold=True, color=READABLE_BRAND_RGB)
-                y += SUB_H
-                # La columna CANTIDAD necesita ≥16% del ancho: a 14% "CANTIDAD" se partía en dos líneas.
-                e_w, m_w = int(right_w * 0.14), int(right_w * 0.70)
-                q_w = right_w - e_w - m_w
-                _cell(slide, lx, y, int(left_w * 0.45), HEADER_H, "FRENTE", bold=True, fill=BRAND_RGB, color=HEADER_TEXT_RGB, size=12)
-                _cell(slide, lx + int(left_w * 0.45), y, left_w - int(left_w * 0.45), HEADER_H, "CANTIDAD",
-                      bold=True, fill=BRAND_RGB, color=HEADER_TEXT_RGB, size=12)
-                _cell(slide, rx, y, e_w, HEADER_H, "ESTACIÓN", bold=True, fill=BRAND_RGB, color=HEADER_TEXT_RGB, size=10)
-                _cell(slide, rx + e_w, y, m_w, HEADER_H, "MAQUINARIA Y EQUIPO", bold=True, fill=BRAND_RGB,
-                      color=HEADER_TEXT_RGB, size=12)
-                _cell(slide, rx + e_w + m_w, y, q_w, HEADER_H, "CANTIDAD", bold=True, fill=BRAND_RGB,
-                      color=HEADER_TEXT_RGB, size=11)
-                y += HEADER_H
+                    L.texto(0.5, 0.6, 22.0, 1.2, [{"runs": [(_banda_actual[0], 18, True, _REF_GUINDA)]}])
+            # --- Fuerza de trabajo -------------------------------------------
+            total_personas = sum(f["personas"] for f in filas)
+            por_pagina = 22
+            paginas = [filas[i:i + por_pagina] for i in range(0, len(filas), por_pagina)]
+            for pi, pagina in enumerate(paginas):
+                _banda_actual[0] = "RECURSOS GENERALES DE LA OBRA"
+                L = _RefLienzo(_clone_membrete(), SW, SH)
+                _titulo_sin_membrete(L)
+                L.icono("ref_fuerza", 11.95, 3.15, 2.80)
+                L.texto(15.2, 3.30, 10.0, 1.1, [{"runs": [("FUERZA DE TRABAJO", 16, True, _REF_GUINDA)]}])
+                ultima = pi == len(paginas) - 1
+                alto = min(0.71, (18.15 - 4.71 - 0.83) / (len(pagina) + (1 if ultima else 0)))
+                celdas = [[dict(enc, t="FRENTE", size=12), dict(enc, t="CANTIDAD", size=12)]]
                 for f in pagina:
-                    lw1 = int(left_w * 0.45)
-                    _cell(slide, lx, y, lw1, ROW_H, f["etiqueta"], size=11)
-                    _cell(slide, lx + lw1, y, left_w - lw1, ROW_H,
-                          f"{f['personas']} Persona" + ("" if f["personas"] == 1 else "s"), size=11)
-                    _cell(slide, rx, y, e_w, ROW_H, f["etiqueta"], size=11)
-                    _cell(slide, rx + e_w, y, m_w, ROW_H, f["equipos"], size=9, align=PP_ALIGN.LEFT)
-                    _cell(slide, rx + e_w + m_w, y, q_w, ROW_H, str(f["equipos_qty"]), size=11)
-                    y += ROW_H
-                if is_last:
-                    lw1 = int(left_w * 0.45)
-                    _cell(slide, lx, y, lw1, TOTAL_H, "TOTAL", bold=True, fill=WF_TOTAL_TINT_RGB, size=12)
-                    _cell(slide, lx + lw1, y, left_w - lw1, TOTAL_H, str(total_personas), bold=True,
-                          fill=WF_TOTAL_TINT_RGB, size=12)
-                    _cell(slide, rx, y, e_w + m_w, TOTAL_H, "TOTAL", bold=True, fill=WF_TOTAL_TINT_RGB, size=12)
-                    _cell(slide, rx + e_w + m_w, y, q_w, TOTAL_H, str(total_equipos), bold=True,
-                          fill=WF_TOTAL_TINT_RGB, size=12)
+                    celdas.append([{"t": f["etiqueta"], "size": 11},
+                                   {"t": f"{f['personas']} Persona" + ("" if f["personas"] == 1 else "s"), "size": 11}])
+                if ultima:
+                    celdas.append([{"t": "TOTAL", "bold": True}, {"t": total_personas, "size": 11, "bold": True}])
+                L.tabla(11.62, 4.71, [5.98, 5.98], [0.83] + [alto] * (len(celdas) - 1), celdas,
+                        borde=_REF_BORDE_PUNTEADO, punteado=True, margen=0.0)
+
+            # --- Maquinaria y equipo -----------------------------------------
+            def _alto(f):
+                return max(0.91, _ref_lineas(f["equipos"], 9.4, 10.5) * 0.45 + 0.2)
+
+            disponible = 18.15 - 5.18 - 1.07 - 0.91
+            columnas, actual, usado = [], [], 0.0
+            for f in filas:
+                h = _alto(f)
+                if actual and usado + h > disponible:
+                    columnas.append(actual)
+                    actual, usado = [], 0.0
+                actual.append(f)
+                usado += h
+            columnas.append(actual)
+            if len(columnas) == 1 and len(filas) > 1:
+                mitad = (len(filas) + 1) // 2
+                columnas = [filas[:mitad], filas[mitad:]]
+            for pi in range(0, len(columnas), 2):
+                _banda_actual[0] = "RECURSOS GENERALES DE LA OBRA"
+                L = _RefLienzo(_clone_membrete(), SW, SH)
+                _titulo_sin_membrete(L)
+                L.icono("ref_maquinaria", 12.15, 2.25, 2.35)
+                L.texto(14.9, 2.95, 10.0, 1.1, [{"runs": [("MAQUINARIA Y EQUIPO", 16, True, _REF_GUINDA)]}])
+                for ci, columna in enumerate(columnas[pi:pi + 2]):
+                    celdas = [[dict(enc, t="ESTACIÓN", size=11), dict(enc, t="MAQUINARIA Y EQUIPO", size=11),
+                               dict(enc, t="CANTIDAD", size=11)]]
+                    for f in columna:
+                        celdas.append([{"t": f["etiqueta"]}, {"t": f["equipos"], "align": "j"},
+                                       {"t": f["equipos_qty"]}])
+                    celdas.append([{"t": ""}, {"t": "TOTAL", "bold": True},
+                                   {"t": sum(f["equipos_qty"] for f in columna)}])
+                    L.tabla(0.89 if ci == 0 else 17.37, 5.18, [3.08, 9.82, 2.57],
+                            [1.07] + [_alto(f) for f in columna] + [0.91], celdas,
+                            borde=_REF_BORDE_PUNTEADO, punteado=True)
 
         def _emit_modulos_closing_slides(datos: Optional[dict] = None) -> None:
             """Slides de cierre GENÉRICAS del sistema Multi-Proyecto Modular:
@@ -40849,6 +41334,49 @@ async def export_reports_pptx(
                 except Exception:
                     return int(y)
 
+            def _draw_croquis_ref(slide, it: dict) -> None:
+                """Lámina CROQUIS GENERAL de la referencia: vuelo dron de
+                referencia con la línea de TAPIAL a la izquierda y el VUELO
+                DRON actual a la derecha, cada uno con su fecha."""
+                L = _RefLienzo(slide, SW, SH)
+                sid = _subtramo_id_for(it["node_id"], nodes_by_id) if it.get("node_id") in nodes_by_id else None
+                if sid:
+                    nodo = nodes_by_id.get(sid) or {}
+                    acceso = _resolve_acceso_predio_node(sid, nodo, nodes_by_subtramo)
+                    L.titulo_frente(_titulo_ref(nodo, acceso.get("name") if acceso else None))
+                elif it.get("titulo"):
+                    L.titulo_frente([it["titulo"].upper()])
+                x0, y0, w0, h0 = _CROQUIS_CAJA_CM
+                for key, (x, y, w, h) in (("original", _CROQUIS_CAJA_CM), ("actual", (18.89, 4.76, 13.37, 10.0))):
+                    dibujada = False
+                    if it.get(key):
+                        try:
+                            raw = base64.b64decode(_strip_b64_prefix(it[key]))
+                            dibujada = L.imagen_cubrir(raw, x, y, w, h)
+                        except Exception:
+                            dibujada = False
+                    if not dibujada:
+                        L.rect(x, y, w, h, "F1F5F9")
+                        L.texto(x, y, w, h, [{"runs": [("Sin foto", 14, False, "64748B")]}], align="c", anchor="m")
+                tapial = it.get("tapial")
+                if tapial and it.get("original"):
+                    caja = L.X(w0) / L.Y(h0)
+                    for t in tapial["tramos"]:
+                        pts = _tapial_en_caja(t["puntos"], tapial.get("aspecto") or caja, caja)
+                        color = _TAPIAL_COLOR.get(t.get("estatus"), "FF0000")
+                        for (u1, v1), (u2, v2) in zip(pts, pts[1:]):
+                            L.linea(x0 + u1 * w0, y0 + v1 * h0, x0 + u2 * w0, y0 + v2 * h0, color, 3, punteada=True)
+                for x, key in ((1.29, "fecha_original"), (18.91, "fecha_actual")):
+                    L.texto(x, 14.81, 13.21, 0.73,
+                            [{"runs": [(_fecha_dron(it.get(key)), 11, True, _REF_GUINDA)]}], align="c")
+                L.texto(2.15, 15.68, 13.21, 0.85, [{"runs": [("TAPIAL", 14, True, _REF_GUINDA)]}], align="c")
+                L.texto(10.15, 15.79, 3.4, 2.0, [{"runs": [(t, 12, True, _REF_GUINDA)]}
+                                                 for t in ("Concluido", "En Proceso", "Sin Realizar")])
+                for y, color in ((16.18, "92D050"), (16.73, "FFC000"), (17.26, "FF0000")):
+                    L.linea(13.48, y, 15.76, y, color, 3, punteada=True)
+                L.texto(18.28, 15.99, 13.69, 0.85, [{"runs": [("VUELO DRON", 14, True, _REF_GUINDA)]}], align="c")
+                L.divisor(17.06)
+
             def _draw_fotos_comparativa_block(titulo_continua: str, block: dict) -> None:
                 """Una diapositiva por registro: foto ORIGINAL a la izquierda,
                 foto ACTUAL a la derecha, cada una con su fecha de toma."""
@@ -40857,6 +41385,10 @@ async def export_reports_pptx(
                 for idx, it in enumerate(block.get("items") or []):
                     if idx > 0 or state["y"] > top_y + Cm(2.6):
                         state["slide"], state["y"] = _new_slide(titulo_continua)
+                    if it.get("croquis"):
+                        _draw_croquis_ref(state["slide"], it)
+                        state["y"] = bottom_y
+                        continue
                     if it.get("titulo") and block.get("icono") == "estacion":
                         # Vuelo LiDAR de una estación: pictograma de estación
                         # (PDF de iconos del cliente) junto al nombre.
@@ -41031,25 +41563,25 @@ async def export_reports_pptx(
         resumen_subtramos_emitidos: set = set()
 
         lidar_por_sub = _lidar_separar_por_estacion(modulos_data, nodes_by_id)
+        for _sid, _items in lidar_por_sub.items():
+            _nombre_alterno_sub[_sid] = next((i.get("titulo") for i in _items if i.get("titulo")), "")
 
         def _emit_recursos_continuacion_slides(subtramo_node: dict, acceso_label: Optional[str],
                                                turno_label: Optional[str] = None) -> None:
             """Slides extra de la misma estación con las filas de Fuerza de
             trabajo / Maquinaria que no cupieron (antes: "+N más…")."""
-            _p = list(_sub_recursos_resto_pptx["personal"])
-            _m = list(_sub_recursos_resto_pptx["maquinaria"])
+            _pares = list(_sub_recursos_resto_pptx["pares"])
             _tot = _sub_recursos_resto_pptx["totales"]
-            while _p or _m:
+            while _pares:
                 draw_subtramo_summary_slide(
-                    subtramo_node, _p, _m, [], None, None, None,
+                    subtramo_node, [], [], [], None, None, None,
                     mostrar_acceso_predio=False, acceso_node_label=acceso_label,
-                    turno_label=turno_label, recursos_continuacion=True, totales=_tot,
+                    turno_label=turno_label, recursos_continuacion=True, totales=_tot, pares=_pares,
                 )
-                _np = list(_sub_recursos_resto_pptx["personal"])
-                _nm = list(_sub_recursos_resto_pptx["maquinaria"])
-                if len(_np) >= len(_p) and len(_nm) >= len(_m):
+                _sig = list(_sub_recursos_resto_pptx["pares"])
+                if len(_sig) >= len(_pares):
                     break  # sin progreso: evita un ciclo infinito
-                _p, _m = _np, _nm
+                _pares = _sig
 
         def _emit_lidar_estacion_slides(subtramo_id: Optional[str]) -> None:
             """Vuelo LiDAR de la estación (cierra el bloque del frente)."""
@@ -41280,8 +41812,6 @@ async def export_reports_pptx(
 
                 for i in range(idx, chunk_end):
                     row_h = measured[i]["h"]
-                    if (i - idx) % 2 == 1:
-                        _wf_rect(slide, MARGIN_X, yy, content_w, row_h, fill_rgb=WF_ZEBRA_TINT_RGB)
                     add_text(slide, MARGIN_X + Cm(0.25), yy + Cm(0.08), content_w - Cm(0.5), row_h - Cm(0.1),
                              f"•  {measured[i]['text']}", size=ROW_FONT, color=WF_TEXT_RGB)
                     _wf_rect(slide, MARGIN_X, yy + row_h - Pt(0.75), content_w, Pt(0.75), fill_rgb=WF_BORDER_RGB)
@@ -41426,7 +41956,7 @@ async def export_reports_pptx(
                     if grp["area"]:
                         _icono_area(slide, RF_PAD, head_y + Cm(0.15))
                         add_text(slide, RF_PAD + Cm(2.6), head_y, rf_col_w - RF_PAD - Cm(2.7), head_h,
-                                 grp["area"].upper() + ("  (CONTINÚA)" if pi else ""),
+                                 grp["area"].upper(),
                                  size=22 if len(grp["area"]) <= 14 else 16, bold=True, color=READABLE_BRAND_RGB)
                     for ci, col in enumerate(columnas[pi:pi + RF_COLS]):
                         tb = slide.shapes.add_textbox(ci * rf_col_w + RF_PAD, col_top, rf_txt_w, col_h)
@@ -41454,8 +41984,7 @@ async def export_reports_pptx(
         # SUPERVISIÓN), cada una con objeto, empresa, contrato, ubicación y
         # una tabla Periodo / Monto / IVA / Monto con IVA / Anticipo. Todo
         # sale de los datos del proyecto (`datos_contrato` + campos base
-        # como fallback); sin datos de supervisión, la obra ocupa todo el
-        # ancho.
+        # como fallback).
         def _emit_contrato_slide() -> None:
             bloques = _contrato_bloques(proj)
             if not bloques:
@@ -41463,96 +41992,52 @@ async def export_reports_pptx(
 
             _indice_mark("contrato", "Datos de contrato")
             _banda_actual[0] = "DATOS GENERALES"
-            sl = _clone_membrete()
-            k = min(1.0, SW / Cm(33.9))
-            f_head = max(14.0, 18 * k)
-            f_body = max(9.0, 14 * k)
-            f_tbl = max(8.5, 12 * k)
-            margin = Cm(1.5)
-            gap = Cm(1.6)
-            col_w = int((SW - 2 * margin - gap * (len(bloques) - 1)) / len(bloques))
-            from pptx.enum.text import MSO_ANCHOR
+            L = _RefLienzo(_clone_membrete(), SW, SH)
 
-            GRIS = (0xD9, 0xD9, 0xD9)
-            row_h = Cm(0.95)
-            pad = Cm(0.2)
-            sangria = Cm(0.5)
-            y_texto = TOP_MARGIN + Cm(1.3)
-            # Las dos tablas empiezan a la misma altura: bajo el texto más largo de las columnas.
-            alto_linea = Pt(f_body * 1.2)
-            alto_texto = max(
-                sum(_pptx_texto_lineas(f"{lbl} {val}", col_w - sangria - Cm(0.5), f_body) * alto_linea + Pt(6)
-                    for lbl, val in blq["lineas"])
-                for blq in bloques)
-            alto_tabla = row_h * (1 + max(len(blq["filas"]) for blq in bloques))
-            y_tabla = int(max(y_texto, min(y_texto + alto_texto + Cm(0.5), SH - BOTTOM_MARGIN - alto_tabla)))
+            # (x del ícono, x del título, x del texto, x de la tabla, anchos)
+            columnas = (
+                (1.55, 2.61, 1.33, 1.55, [5.95, 4.07, 3.81]),
+                (18.70, 19.75, 18.49, 18.69, [5.86, 4.00, 3.76]),
+            )
 
-            def _icono_contrato(x, y):
-                """Pizarrón con gráfica (ícono del título en el informe de referencia)."""
-                u = Cm(0.1)
-                _wf_rect(sl, x, y, u * 8, int(u * 0.8), fill_rgb=READABLE_BRAND_RGB)
-                _wf_rect(sl, x + int(u * 0.6), y + int(u * 0.8), int(u * 6.8), u * 4,
-                         line_rgb=READABLE_BRAND_RGB, line_pt=1.5)
-                puntos = ((1.7, 3.7), (3.2, 2.5), (4.3, 3.2), (6.3, 1.8))
-                for (x1, y1), (x2, y2) in zip(puntos, puntos[1:]):
-                    ln = sl.shapes.add_connector(1, x + int(u * x1), y + int(u * y1), x + int(u * x2), y + int(u * y2))
-                    ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
-                    ln.line.width = Pt(1.5)
-                for x2 in (2.2, 5.8):
-                    ln = sl.shapes.add_connector(1, x + u * 4, y + int(u * 4.8), x + int(u * x2), y + int(u * 7))
-                    ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
-                    ln.line.width = Pt(1.5)
+            def _alto_texto(blq, size):
+                return sum(_ref_lineas(f"{lbl} {val}", 13.0, size + 0.5) * size * 0.043 + 0.30
+                           for lbl, val in blq["lineas"])
 
-            def _celda(x, y, w, texto, align, *, encabezado=False, bold=False):
-                _wf_rect(sl, x, y, w, row_h, fill_rgb=BRAND_RGB if encabezado else WF_WHITE_RGB,
-                         line_rgb=GRIS, line_pt=0.5)
-                if texto:
-                    add_text(sl, x + pad, y, w - 2 * pad, row_h, texto, size=f_tbl, bold=bold or encabezado,
-                             color=HEADER_TEXT_RGB if encabezado else WF_TEXT_RGB, align=align, tight=True)
+            y_texto = 3.90
+            alto_tabla = 0.81 + 0.76 * max(len(b["filas"]) for b in bloques)
+            size = 12
+            while size > 9 and y_texto + max(_alto_texto(b, size) for b in bloques) + 0.2 + alto_tabla > 18.2:
+                size -= 0.5
+            # Las dos tablas a la altura de la referencia; si el texto es más largo, bajan juntas.
+            y_tabla = max(9.87, y_texto + max(_alto_texto(b, size) for b in bloques) + 0.2)
+            y_tabla = min(y_tabla, 18.2 - alto_tabla)
 
-            for bi, blq in enumerate(bloques):
-                x = margin + bi * (col_w + gap)
-                _icono_contrato(x, TOP_MARGIN + Cm(0.08))
-                add_text(sl, x + Cm(1.0), TOP_MARGIN, col_w - Cm(1.0), Cm(1.0), "DATOS DE CONTRATO",
-                         size=f_head, bold=True, color=READABLE_BRAND_RGB)
-                tb = sl.shapes.add_textbox(x, y_texto, col_w, max(Cm(1.0), y_tabla - y_texto))
-                tf = tb.text_frame
-                tf.word_wrap = True
-                for li, (lbl, val) in enumerate(blq["lineas"]):
-                    par = tf.paragraphs[0] if li == 0 else tf.add_paragraph()
-                    par.space_after = Pt(6)
-                    par.alignment = PP_ALIGN.JUSTIFY
-                    pPr = par._p.get_or_add_pPr()
-                    pPr.set("marL", str(int(sangria)))
-                    pPr.set("indent", str(-int(sangria)))
-                    _ET.SubElement(pPr, _qn("a:buChar")).set("char", "•")
-                    for texto, negrita in ((lbl + " ", True), (val, False)):
-                        r = par.add_run()
-                        r.text = texto
-                        r.font.size = Pt(f_body)
-                        r.font.bold = negrita
-                        r.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
-                filas = blq["filas"]
-                if filas:
-                    ty = y_tabla
-                    lw = int(col_w * 0.42)
-                    vw = int((col_w - lw) / 2)
-                    _celda(x, ty, lw, "", PP_ALIGN.LEFT, encabezado=True)
-                    _celda(x + lw, ty, vw, "Inicio", PP_ALIGN.CENTER, encabezado=True)
-                    _celda(x + lw + vw, ty, vw, "Fin", PP_ALIGN.CENTER, encabezado=True)
-                    ty += row_h
-                    for lbl, v1, v2, unida in filas:
-                        _celda(x, ty, lw, lbl, PP_ALIGN.LEFT, encabezado=True)
-                        if unida:
-                            _celda(x + lw, ty, vw * 2, v1, PP_ALIGN.RIGHT, bold=lbl == "Monto con IVA")
-                        else:
-                            _celda(x + lw, ty, vw, v1, PP_ALIGN.CENTER)
-                            _celda(x + lw + vw, ty, vw, v2, PP_ALIGN.CENTER)
-                        ty += row_h
+            guinda = _REF_GUINDA_TITULO
+            for blq, (x_ico, x_tit, x_txt, x_tab, anchos) in zip(bloques, columnas):
+                L.icono("ref_contrato", x_ico, 2.61, 0.87)
+                L.texto(x_tit, 2.56, 10.0, 1.03, [{"runs": [("DATOS DE CONTRATO", 18, True, _REF_GUINDA)]}])
+                parrafos = []
+                for i, (lbl, val) in enumerate(blq["lineas"]):
+                    parrafos.append({"runs": [(lbl.rstrip(":"), size + 2, True, "000000"),
+                                              (": " + val, size, False, "000000")],
+                                     "vineta": True, "align": "j", "antes": 9 if i else 0})
+                L.texto(x_txt, y_texto, 14.05, max(1.0, y_tabla - y_texto - 0.1), parrafos)
+                if not blq["filas"]:
+                    continue
+                enc = {"fill": guinda, "color": "FFFFFF", "size": 14, "bold": True}
+                celdas = [[dict(enc, t=""), dict(enc, t="Inicio"), dict(enc, t="Fin")]]
+                for lbl, v1, v2, unida in blq["filas"]:
+                    primera = dict(enc, t=lbl, align="l")
+                    if unida:
+                        celdas.append([primera, {"t": _monto_ref(v1), "size": 12, "span": 2,
+                                                 "bold": lbl == "Monto con IVA"}, {}])
+                    else:
+                        celdas.append([primera, {"t": v1, "size": 12}, {"t": v2, "size": 12}])
+                L.tabla(x_tab, y_tabla, anchos, [0.81] + [0.76] * len(blq["filas"]), celdas,
+                        borde=_REF_BORDE_PUNTEADO, punteado=True, margen=0.25)
             if len(bloques) > 1:
-                # Línea vertical que separa OBRA de SUPERVISIÓN, como en el informe de referencia.
-                _wf_rect(sl, margin + col_w + int(gap / 2), TOP_MARGIN, Cm(0.03), SH - TOP_MARGIN - BOTTOM_MARGIN,
-                         fill_rgb=BRAND_RGB, line_rgb=BRAND_RGB, line_pt=0.25)
+                L.divisor()
 
         # ===== SLIDE RESUMEN DE AVANCE (hasta arriba, tras la portada) =====
         # SOLO la tabla ACTIVIDAD / AVANCE con el % final (Total) de cada
@@ -41562,18 +42047,18 @@ async def export_reports_pptx(
             if not filas:
                 return
             GRIS = (0xA6, 0xA6, 0xA6)
-            x0 = Cm(1.5)
-            tw_ = SW - 2 * x0
-            act_w = int(tw_ * 0.78)
-            val_w = tw_ - act_w
-            head_h = Cm(0.9)
-            base_h = Cm(0.7)
-            top = TOP_MARGIN
+            L = _RefLienzo(None, SW, SH)
+            x0 = L.X(0.12)
+            act_w, val_w = L.X(24.96), L.X(8.66)
+            tw_ = act_w + val_w
+            head_h = L.Y(1.05)
+            base_h = L.Y(0.91)
+            top = L.Y(4.76)
             lim = SH - BOTTOM_MARGIN
             filas_h = []
             for f in filas:
-                n = _pptx_texto_lineas(f["actividad"], act_w - Cm(0.4), 11)
-                filas_h.append(max(base_h, int(Cm(0.35)) + int(n * Pt(11) * 1.2)))
+                n = _pptx_texto_lineas(f["actividad"], act_w - Cm(0.4), 12)
+                filas_h.append(max(base_h, int(Cm(0.35)) + int(n * Pt(12) * 1.2)))
             i = 0
             primera = True
             while i < len(filas):
@@ -41586,12 +42071,13 @@ async def export_reports_pptx(
                     primera = False
                 _banda_actual[0] = "TABLA RESUMEN GENERAL ACUMULADO"
                 sl = _clone_membrete()
-                y = top
+                # Con pocas filas arranca donde la referencia; con muchas, más arriba.
+                y = top if sum(filas_h[i:]) + head_h <= lim - top else TOP_MARGIN
                 _wf_rect(sl, x0, y, act_w, head_h, fill_rgb=BRAND_RGB, line_rgb=GRIS, line_pt=0.5)
-                add_text(sl, x0, y, act_w, head_h, "ACTIVIDAD", size=13, bold=True,
+                add_text(sl, x0, y, act_w, head_h, "ACTIVIDAD", size=14, bold=True,
                          color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER, tight=True)
                 _wf_rect(sl, x0 + act_w, y, val_w, head_h, fill_rgb=BRAND_RGB, line_rgb=GRIS, line_pt=0.5)
-                add_text(sl, x0 + act_w, y, val_w, head_h, "AVANCE", size=13, bold=True,
+                add_text(sl, x0 + act_w, y, val_w, head_h, "AVANCE", size=14, bold=True,
                          color=HEADER_TEXT_RGB, align=PP_ALIGN.CENTER, tight=True)
                 y += head_h
                 n_pag = 0
@@ -41607,11 +42093,11 @@ async def export_reports_pptx(
                     else:
                         t = f.get("total")
                         _wf_rect(sl, x0, y, act_w, h, fill_rgb=WF_WHITE_RGB, line_rgb=GRIS, line_pt=0.5)
-                        add_text(sl, x0 + Cm(0.2), y, act_w - Cm(0.4), h, f["actividad"], size=11,
+                        add_text(sl, x0 + Cm(0.2), y, act_w - Cm(0.4), h, f["actividad"], size=12,
                                  color=WF_TEXT_RGB, tight=True)
                         _wf_rect(sl, x0 + act_w, y, val_w, h, fill_rgb=WF_WHITE_RGB, line_rgb=GRIS, line_pt=0.5)
                         add_text(sl, x0 + act_w, y, val_w, h, f"{t:.2f}%" if t is not None else "—",
-                                 size=11, color=WF_TEXT_RGB, align=PP_ALIGN.CENTER, tight=True)
+                                 size=12, color=WF_TEXT_RGB, align=PP_ALIGN.CENTER, tight=True)
                     y += h
                     i += 1
                     n_pag += 1
@@ -41624,14 +42110,18 @@ async def export_reports_pptx(
         _gd_images_p: List[str] = list(proj.get("general_data_images") or [])
         _legacy_map_pptx = _get_project_template(proj, "map") if not _gd_images_p else None
 
-        def _emit_gd_slide_from_bytes(img_bytes: bytes, titulo: str = "") -> None:
-            _banda_actual[0] = (titulo or "DATOS GENERALES").upper()
+        def _emit_gd_slide_from_bytes(img_bytes: bytes, titulo: str = "", trazo: bool = False) -> None:
+            trazo = trazo or "trazo" in (titulo or "").lower()
+            _banda_actual[0] = (titulo or ("TRAZO" if trazo else "DATOS GENERALES")).upper()
             _sl = _clone_membrete()
             try:
                 _map_x = Cm(1.0)
                 _map_y = TOP_MARGIN
                 _map_w = SW - Cm(2.0)
                 _map_h = SH - _map_y - BOTTOM_MARGIN
+                if trazo:  # referencia: el mapa ocupa todo bajo la banda
+                    _L = _RefLienzo(_sl, SW, SH)
+                    _map_x, _map_y, _map_w, _map_h = 0, _L.Y(2.10), SW, SH - _L.Y(2.10)
                 _sl.shapes.add_picture(
                     io.BytesIO(img_bytes),
                     _map_x, _map_y, width=_map_w, height=_map_h,
@@ -41653,7 +42143,13 @@ async def export_reports_pptx(
                 )
                 try:
                     raw = base64.b64decode(_strip_b64_prefix(_b64))
-                    _emit_gd_slide_from_bytes(raw, _gd_names_p[_gd_i])
+                    # La 1ª imagen sin nombre, si es apaisada como un mapa, es el TRAZO.
+                    _es_trazo = False
+                    if _gd_i == 0 and not (_gd_names_p[_gd_i] or "").strip():
+                        from PIL import Image as _PILImage
+                        with _PILImage.open(io.BytesIO(raw)) as _im:
+                            _es_trazo = 1.6 <= _im.size[0] / _im.size[1] <= 2.4
+                    _emit_gd_slide_from_bytes(raw, _gd_names_p[_gd_i], _es_trazo)
                 except Exception:
                     _emit_gd_slide_from_bytes(b"", _gd_names_p[_gd_i])
         elif _legacy_map_pptx:
@@ -41696,62 +42192,36 @@ async def export_reports_pptx(
         FOTO_TITULO_Y = Cm(2.5)
         FOTO_TITULO_H = Cm(1.9)
 
-        def _pair_slide(photo_pair, titulo=None, area=None):
-            """Emite una slide con hasta 2 fotos (foto + pie de texto).
-            `photo_pair` es una lista de tuplas (b64_img|None, caption_str).
-            `titulo` = (ESTACIÓN N., nombre) del frente al que pertenece."""
+        def _pair_slide(photo_pair, titulo=None):
+            """Emite una slide con hasta 2 fotos (foto + pie) en las posiciones
+            del informe de referencia. `photo_pair`: lista de (b64|None, pie);
+            `titulo`: líneas del frente (ver `_titulo_frente_ref`)."""
             _banda_actual[0] = "REPORTE FOTOGRÁFICO"
             slide = _clone_membrete()
-            total_w = 2 * PHOTO_W + GAP_X
-            x0 = (SW - total_w) // 2
-            if titulo and (titulo[0] or titulo[1]):
-                _br = int(Cm(0.5))
-                _ico_w = _wf_structure_icon(slide, int(Cm(2.15)) + _br, int(FOTO_TITULO_Y) + _br, _br)
-                _tx = int(Cm(2.15)) + _ico_w + int(Cm(0.3))
-                _tb = add_text(slide, _tx, int(FOTO_TITULO_Y), int(SW * 0.6), int(FOTO_TITULO_H),
-                               titulo[0] or (titulo[1] or "").upper(),
-                               size=16, bold=True, color=READABLE_BRAND_RGB)
-                if (area or "").strip():  # Área entre paréntesis, en chiquito, junto a la estación
-                    _ra = _tb.text_frame.paragraphs[0].add_run()
-                    _ra.text = f"  ({area.strip()})"
-                    _ra.font.size = Pt(9)
-                    _ra.font.bold = False
-                    _ra.font.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
-                if titulo[0] and titulo[1]:  # 2ª línea: nombre de la estación
-                    _p2 = _tb.text_frame.add_paragraph()
-                    _r2 = _p2.add_run()
-                    _r2.text = titulo[1].upper()
-                    _r2.font.size = Pt(16)
-                    _r2.font.bold = True
-                    _r2.font.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
-            avail_top = FOTO_TITULO_Y + FOTO_TITULO_H + Cm(0.2)
-            avail_h = SH - BOTTOM_MARGIN - avail_top
-            block_h = PHOTO_H + CAPTION_GAP + CAPTION_H
-            y_photo = avail_top + max(0, (avail_h - block_h) // 2)
-            for idx, item in enumerate(photo_pair):
+            L = _RefLienzo(slide, SW, SH)
+            if titulo:
+                L.titulo_frente(titulo)
+            L.divisor()
+            # (x de la foto, x del pie, ancho del pie)
+            for item, (x_foto, x_pie, w_pie) in zip(photo_pair, ((2.06, 1.63, 14.35), (18.56, 18.49, 13.41))):
                 if item is None:
                     continue
                 b64_img, caption = item
-                cx = x0 + idx * (PHOTO_W + GAP_X)
                 if b64_img:
                     try:
                         raw = base64.b64decode(_strip_b64_prefix(b64_img))
-                        slide.shapes.add_picture(
-                            io.BytesIO(raw), cx, y_photo,
-                            width=PHOTO_W, height=PHOTO_H,
-                        )
+                        slide.shapes.add_picture(io.BytesIO(raw), L.X(x_foto), L.Y(5.00),
+                                                 width=L.X(13.33), height=L.Y(10.0))
                     except Exception:
                         pass
                 # Pie de foto: descripción/observación del reporte
-                caption_txt = (caption or "").strip() or "—"
+                caption_txt = (caption or "").strip()
+                if caption_txt in ("", "—"):
+                    continue
                 if len(caption_txt) > 240:
                     caption_txt = caption_txt[:237] + "…"
-                add_text(
-                    slide, cx, y_photo + PHOTO_H + CAPTION_GAP,
-                    PHOTO_W, CAPTION_H,
-                    caption_txt, size=CAPTION_FONT_PT, bold=False,
-                    color=PHOTO_CAPTION_COLOR, align=PP_ALIGN.CENTER,
-                )
+                add_text(slide, L.X(x_pie), L.Y(15.49), L.X(w_pie), L.Y(2.4),
+                         caption_txt, size=12, color=PHOTO_CAPTION_COLOR, align=PP_ALIGN.CENTER)
             return slide
 
         any_data = False
@@ -41783,10 +42253,7 @@ async def export_reports_pptx(
             # todo lo ocurrido → Vuelo LiDAR. Un frente ya impreso no repite.
             _emit_subtramo_summary_slide(n_subtramo_id, con_lidar=False)
             node_path = path_cache.get(n["id"]) or n.get("name", "")
-            _titulo_est_fotos = _estacion_titulos(
-                _subtramo_ordinal.get(n_subtramo_id),
-                (nodes_by_id.get(n_subtramo_id) or {}).get("name") or "",
-            )
+            _titulo_est_fotos = _titulo_ref(nodes_by_id.get(n_subtramo_id) or {"id": n_subtramo_id})
 
             # SIN portadilla por nodo (a pedido del usuario, igual que en el PDF
             # desde 77b5000): el nodo ya no imprime su propia diapositiva de
@@ -41876,14 +42343,14 @@ async def export_reports_pptx(
                         return _general_obs
                     if not _imgs:
                         # Reporte sin fotos → 1 slide con placeholder + obs.
-                        _pair_slide([(None, _general_obs), None], _titulo_est_fotos, area_name)
+                        _pair_slide([(None, _general_obs), None], _titulo_est_fotos)
                         continue
                     # Una slide por cada pareja de fotos (1-2, 3-4, 5-6…).
                     for _ini in range(0, len(_imgs), 2):
                         _pair: list = [(_imgs[_j], _cap_at(_j)) for _j in range(_ini, min(_ini + 2, len(_imgs)))]
                         while len(_pair) < 2:
                             _pair.append(None)
-                        _pair_slide(_pair, _titulo_est_fotos, area_name)
+                        _pair_slide(_pair, _titulo_est_fotos)
 
         _emit_lidar_estacion_slides(current_subtramo_id)
         if any_data:
