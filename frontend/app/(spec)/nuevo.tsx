@@ -7,6 +7,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { conEtapa, ETAPAS_FOTO, etapaDe, sinEtapa } from '@/src/utils/etapaFoto';
 import { pickPhotoDataUrl, pickPhotosDataUrls, recoverPendingPhoto } from '@/src/utils/photoPicker';
 import * as Location from 'expo-location';
 import * as Clipboard from 'expo-clipboard';
@@ -87,13 +88,13 @@ export default function NewReportScreen() {
   // periodo): verde = informativo, amarillo = relevante, rojo = grave. Siempre hay al
   // menos una caja; sin elegir semáforo queda en verde.
   type Grav = 'verde' | 'amarillo' | 'rojo';
-  type ActividadForm = { id: string; texto: string; gravedad: Grav; envios?: Envio[] };
+  type ActividadForm = { id: string; texto: string; gravedad: Grav; correctivo?: boolean; envios?: Envio[] };
   const nuevaActividad = (texto = '', gravedad: Grav = 'verde'): ActividadForm =>
     ({ id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, texto, gravedad });
   const [actividadesItems, setActividadesItems] = useState<ActividadForm[]>(() => [nuevaActividad()]);
-  const actividadesDesde = (items?: { texto: string; gravedad?: string | null; envios?: Envio[] }[] | null, texto?: string | null): ActividadForm[] => {
+  const actividadesDesde = (items?: { texto: string; gravedad?: string | null; correctivo?: boolean; envios?: Envio[] }[] | null, texto?: string | null): ActividadForm[] => {
     const lista = (items || []).filter((i) => (i.texto || '').trim())
-      .map((i) => ({ ...nuevaActividad(i.texto, i.gravedad === 'amarillo' || i.gravedad === 'rojo' ? i.gravedad : 'verde'), envios: i.envios }));
+      .map((i) => ({ ...nuevaActividad(i.texto, i.gravedad === 'amarillo' || i.gravedad === 'rojo' ? i.gravedad : 'verde'), correctivo: i.correctivo, envios: i.envios }));
     if (lista.length) return lista;
     return [nuevaActividad(texto || '')];
   };
@@ -131,10 +132,13 @@ export default function NewReportScreen() {
   const capturaPersonal = areaConfig?.captura_personal !== false;
   const capturaEquipo = areaConfig?.captura_equipo !== false;
   const capturaActividades = areaConfig?.captura_actividades !== false;
+  const hayCorrectivo = capturaActividades && actividadesValidas.some((a) => a.correctivo);
   const capturaObservaciones = areaConfig?.captura_observaciones !== false;
   const camposArea = areaConfig?.campos_extra || [];
   const [images, setImages] = useState<string[]>([]);
   const [captions, setCaptions] = useState<string[]>(['', '']);
+  const setCaption = (idx: number, valor: string) =>
+    setCaptions((cs) => images.map((_, i) => (i === idx ? valor : cs[i] ?? '')));
   const [annotatorIdx, setAnnotatorIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [successReport, setSuccessReport] = useState<Report | null>(null);
@@ -198,7 +202,7 @@ export default function NewReportScreen() {
       ubicacion: path.map((n) => n.name),
       datos: {
         nombre, severidad: Array.from(severidadUI), gravedad, registrarLecturas, unidad, primeraLectura, ultimaLectura,
-        actividades, actividadesItems: actividadesItems.map(({ texto, gravedad: g, envios }) => ({ texto, gravedad: g, envios })),
+        actividades, actividadesItems: actividadesItems.map(({ texto, gravedad: g, correctivo, envios }) => ({ texto, gravedad: g, correctivo, envios })),
         observaciones, incidencias, personal, equipo, camposExtra, images, captions,
         templateId: selectedTemplateId, dynamicData,
       },
@@ -499,12 +503,19 @@ export default function NewReportScreen() {
     const errorEnvio = capturaActividades ? errorDeEnvios(actividadesItems) : null;
     if (errorEnvio) return Alert.alert(t('nuevoReporte.error'), errorEnvio);
 
-    if (images.length === 0) {
+    // Un control correctivo no puede ir sin fotos: se valida más abajo.
+    if (images.length === 0 && !hayCorrectivo) {
       setConfirmWarning('no-photos');
       return;
     }
     const n = images.length;
-    const capDe = (i: number) => (captions[i] || '').trim();
+    const capDe = (i: number) => sinEtapa(captions[i]).trim();
+    if (hayCorrectivo) {
+      const etapas = images.map((_, i) => etapaDe(captions[i]));
+      if (!ETAPAS_FOTO.every((e) => etapas.includes(e))) {
+        return Alert.alert('Control correctivo', 'Agrega y marca al menos una foto como ANTES y otra como DESPUÉS.');
+      }
+    }
     if (n >= 2) {
       // Las fotos salen de 2 en 2 por diapositiva: las 2 primeras llevan descripción obligatoria.
       if (!capDe(0) || !capDe(1)) {
@@ -574,7 +585,7 @@ export default function NewReportScreen() {
         ultima_lectura: registrarLecturas ? (parseFloat(ultimaLectura) || 0) : 0,
         actividades,
         activities: actividades, // [P0] SEND BOTH FOR SERVER COMPAT
-        actividades_items: !capturaActividades ? [] : actividadesValidas.map((a) => ({ texto: a.texto.trim(), gravedad: a.gravedad })),
+        actividades_items: !capturaActividades ? [] : actividadesValidas.map((a) => ({ texto: a.texto.trim(), gravedad: a.gravedad, correctivo: !!a.correctivo })),
         envios: !capturaActividades ? [] : enviosParaPayload(actividadesItems, jerarquiaEnvio),
         observaciones: !capturaObservaciones ? '' : observaciones.trim(),
         incidencias: incidencias.trim(),
@@ -611,7 +622,7 @@ export default function NewReportScreen() {
         ...res,
         node_path_names: path.map((n) => n.name),
         gravedad,
-        actividades_items: actividadesValidas.map((a) => ({ texto: a.texto.trim(), gravedad: a.gravedad })),
+        actividades_items: actividadesValidas.map((a) => ({ texto: a.texto.trim(), gravedad: a.gravedad, correctivo: !!a.correctivo })),
         campos_extra: camposArea
           .filter((c) => c.id && valoresCamposExtra[c.id])
           .map((c) => ({ ...c, valor: c.tipo === 'numero' ? Number(valoresCamposExtra[c.id!].replace(',', '.')) : valoresCamposExtra[c.id!] })),
@@ -892,7 +903,7 @@ export default function NewReportScreen() {
                       accessibilityRole="button"
                       accessibilityLabel={`${t('nuevoReporte.gravedadSemaforo')}: ${key}`}
                       hitSlop={4}
-                      onPress={() => updateActividad(a.id, { gravedad: key })}
+                      onPress={() => updateActividad(a.id, { gravedad: key, correctivo: false })}
                       style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: color, backgroundColor: a.gravedad === key ? color : 'transparent' }}
                     />
                   ))}
@@ -903,6 +914,15 @@ export default function NewReportScreen() {
                   </TouchableOpacity>
                 )}
               </View>
+              <TouchableOpacity
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: !!a.correctivo }}
+                onPress={() => updateActividad(a.id, a.correctivo ? { correctivo: false } : { correctivo: true, gravedad: 'verde' })}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, marginBottom: 8 }}
+              >
+                <Ionicons name={a.correctivo ? 'checkbox' : 'square-outline'} size={20} color="#16A34A" />
+                <Text style={{ flex: 1, fontSize: 12, color: colors.textMuted }}>Control correctivo (desviación ya atendida)</Text>
+              </TouchableOpacity>
               <EnvioModulos
                 envios={a.envios || []}
                 destinos={destinosEnvio}
@@ -1049,13 +1069,28 @@ export default function NewReportScreen() {
                     Foto {idx + 1} · diapositiva {Math.floor(idx / 2) + 1}
                     {images.length >= 2 && idx < 2 ? ' · descripción obligatoria' : ''}
                   </Text>
+                  {(hayCorrectivo || etapaDe(captions[idx])) && (
+                    <View style={{ flexDirection: 'row', gap: 6, marginTop: 4, marginBottom: 4 }}>
+                      {ETAPAS_FOTO.map((etapa) => {
+                        const on = etapaDe(captions[idx]) === etapa;
+                        return (
+                          <Pressable
+                            key={etapa}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Foto ${idx + 1}: ${etapa}`}
+                            accessibilityState={{ selected: on }}
+                            onPress={() => setCaption(idx, conEtapa(sinEtapa(captions[idx]), on ? null : etapa))}
+                            style={{ flex: 1, alignItems: 'center', paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#16A34A', backgroundColor: on ? '#16A34A' : 'transparent' }}
+                          >
+                            <Text style={{ fontSize: 12, fontWeight: '700', color: on ? '#fff' : '#16A34A' }}>{etapa}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  )}
                   <TextInput
-                    value={captions[idx] ?? ''}
-                    onChangeText={t => {
-                      const newC = images.map((_, i) => captions[i] ?? '');
-                      newC[idx] = t;
-                      setCaptions(newC);
-                    }}
+                    value={sinEtapa(captions[idx])}
+                    onChangeText={t => setCaption(idx, conEtapa(t, etapaDe(captions[idx])))}
                     placeholder={t('nuevoReporte.descripcionTecnicaDetallada')}
                     multiline
                     numberOfLines={3}
