@@ -33,7 +33,7 @@ import { api, type FeedItem, type Report, type Project, type ReportTemplate } fr
 import { useAuth } from '@/src/auth-context';
 import { formatMeasurementValue } from '@/src/utils/whatsapp';
 import { fmtDateTimeCDMX } from '@/src/utils/tz';
-import { buildReportShareText, formatDynamicValue } from '@/src/utils/reportText';
+import { textoActividad, buildReportShareText, formatDynamicValue } from '@/src/utils/reportText';
 import { shareWithAutoRecover } from '@/src/utils/share';
 import { showToast } from '@/src/utils/toast';
 import { downloadBlob } from '@/src/utils/downloadBlob';
@@ -222,10 +222,10 @@ export function ReportPreviewSheet({
   // Use fullReport if loaded to get the most accurate data (including title keys).
   const source = (fullReport || it) as Record<string, any>;
   // Actividades con semáforo propio (reportes nuevos). Los anteriores solo traen texto.
-  const actividadesItems: { texto: string; gravedad: 'verde' | 'amarillo' | 'rojo' }[] = (
+  const actividadesItems: { texto: string; gravedad: 'verde' | 'amarillo' | 'rojo'; correctivo?: boolean }[] = (
     Array.isArray(source.actividades_items) ? source.actividades_items : []
   ).filter((a: any) => a && String(a.texto || '').trim())
-    .map((a: any) => ({ texto: String(a.texto), gravedad: a.gravedad === 'amarillo' || a.gravedad === 'rojo' ? a.gravedad : 'verde' }));
+    .map((a: any) => ({ texto: String(a.texto), gravedad: a.gravedad === 'amarillo' || a.gravedad === 'rojo' ? a.gravedad : 'verde', correctivo: !!a.correctivo }));
   // Toca el punto de una actividad: verde → amarillo → rojo → verde.
   const cycleActividadGravedad = async (idx: number) => {
     if (!reportId || savingGrav) return;
@@ -359,7 +359,7 @@ export function ReportPreviewSheet({
   const hasObservaciones = observaciones.length > 0;
 
   // --- Edición de actividades y observaciones (mismos permisos que la severidad) ---
-  type ActDraft = { texto: string; gravedad: 'verde' | 'amarillo' | 'rojo' };
+  type ActDraft = { texto: string; gravedad: 'verde' | 'amarillo' | 'rojo'; correctivo?: boolean };
   const [editContenido, setEditContenido] = React.useState(false);
   const [savingContenido, setSavingContenido] = React.useState(false);
   const [draftActs, setDraftActs] = React.useState<ActDraft[]>([]);
@@ -380,7 +380,7 @@ export function ReportPreviewSheet({
     setSavingContenido(true);
     try {
       const updated = await api.updateReportContenido(reportId, {
-        actividades_items: draftActs.filter((a) => a.texto.trim()).map((a) => ({ texto: a.texto.trim(), gravedad: a.gravedad })),
+        actividades_items: draftActs.filter((a) => a.texto.trim()).map((a) => ({ texto: a.texto.trim(), gravedad: a.gravedad, correctivo: !!a.correctivo })),
         observaciones: draftObs.trim(),
       });
       setFullReport(updated);
@@ -683,7 +683,7 @@ export function ReportPreviewSheet({
                       onPress={() => setDraftActs((prev) => prev.map((x, i) => {
                         if (i !== idx) return x;
                         const orden = ['verde', 'amarillo', 'rojo'] as const;
-                        return { ...x, gravedad: orden[(orden.indexOf(x.gravedad) + 1) % 3] };
+                        return { ...x, gravedad: orden[(orden.indexOf(x.gravedad) + 1) % 3], correctivo: false };
                       }))}
                       style={{ paddingTop: 10 }}
                     >
@@ -764,7 +764,7 @@ export function ReportPreviewSheet({
                     >
                       <GravedadDot gravedad={a.gravedad} size={16} />
                     </TouchableOpacity>
-                    <Text style={[styles.blockTxt, { flex: 1 }]}>{a.texto}</Text>
+                    <Text style={[styles.blockTxt, { flex: 1 }]}>{textoActividad(a)}</Text>
                   </View>
                 ))}
                 {canEditSeverity && (

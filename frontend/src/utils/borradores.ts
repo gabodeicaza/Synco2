@@ -32,7 +32,7 @@ export interface BorradorDatos {
   ultimaLectura: string;
   actividades: string;
   /** Actividades con su semáforo. Borradores anteriores solo traen `actividades` (texto único). */
-  actividadesItems?: { texto: string; gravedad: string; envios?: Envio[] }[];
+  actividadesItems?: { texto: string; gravedad: string; correctivo?: boolean; envios?: Envio[] }[];
   observaciones: string;
   incidencias: string;
   personal: BorradorItem[];

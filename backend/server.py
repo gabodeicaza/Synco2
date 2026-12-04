@@ -1490,15 +1490,29 @@ def _normalize_gravedad(raw: Any) -> str:
 
 
 def _normalize_actividades_items(raw: Any) -> List[dict]:
-    """Actividades del reporte como [{texto, gravedad}]; descarta las vacías."""
+    """Actividades del reporte como [{texto, gravedad, correctivo?}]; descarta las vacías.
+    `correctivo` (desviación atendida) siempre va en verde."""
     out: List[dict] = []
     for it in raw or []:
         if not isinstance(it, dict):
             continue
         texto = str(it.get("texto") or "").strip()
         if texto:
-            out.append({"texto": texto, "gravedad": _normalize_gravedad(it.get("gravedad"))})
+            item = {"texto": texto, "gravedad": _normalize_gravedad(it.get("gravedad"))}
+            if it.get("correctivo") is True:
+                item.update(gravedad="verde", correctivo=True)
+            out.append(item)
     return out
+
+
+_TITULO_CORRECTIVO = "Control correctivo"
+
+
+def _actividad_texto(item: dict) -> str:
+    """Texto de la actividad como sale en informes y WhatsApp."""
+    if item.get("correctivo") is True:
+        return f"{_TITULO_CORRECTIVO}: {item['texto']}"
+    return item["texto"]
 
 
 def _gravedad_maxima(items: List[dict], default: str = "verde") -> str:
@@ -19405,7 +19419,7 @@ async def _preparar_doc_reporte(body: ReportIn, user: dict):
         "area_id": body.area_id or user.get("area_id"),
         "area_name": area_name,
         "title": (body.title or "").strip()[:200] or None,
-        "actividades": ("\n".join(i["texto"] for i in act_items) if act_items else (body.actividades or "").strip()) or None,
+        "actividades": ("\n".join(map(_actividad_texto, act_items)) if act_items else (body.actividades or "").strip()) or None,
         "actividades_items": act_items,
         "notes": (body.notes or "").strip() or None,
         "avance": (body.avance or "").strip() or None,
@@ -19527,7 +19541,7 @@ def _whatsapp_texto_reporte(
     act_items = _normalize_actividades_items(doc.get("actividades_items"))
     if act_items:
         # Cada actividad lleva su propio semáforo al inicio de la línea.
-        lineas_act = [f"{_GRAVEDAD_EMOJI[i['gravedad']]} {i['texto']}" for i in act_items]
+        lineas_act = [f"{_GRAVEDAD_EMOJI[i['gravedad']]} {_actividad_texto(i)}" for i in act_items]
         secciones.append("*Actividades:*\n" + "\n".join(lineas_act))
     elif doc.get("actividades"):
         emoji = _GRAVEDAD_EMOJI[_normalize_gravedad(doc.get("gravedad"))]
@@ -22165,16 +22179,19 @@ async def patch_report_actividades_gravedad(
         raise HTTPException(400, "Las gravedades no coinciden con las actividades del reporte")
     for it, g in zip(items, body.gravedades):
         it["gravedad"] = g
+        if g != "verde":
+            it.pop("correctivo", None)
     await db.reports.update_one(
         {"id": rid},
-        {"$set": {"actividades_items": items, "gravedad": _gravedad_maxima(items)}},
+        {"$set": {"actividades_items": items, "gravedad": _gravedad_maxima(items),
+                  "actividades": "\n".join(map(_actividad_texto, items))}},
     )
     return await fotos_store.hidratar_uno(db, await db.reports.find_one({"id": rid}, {"_id": 0}))
 
 
 # --- Edición del contenido (actividades y observaciones) ---------------------
 class ReportContenidoPatch(BaseModel):
-    # Lista completa de actividades ({texto, gravedad}); las vacías se descartan,
+    # Lista completa de actividades ({texto, gravedad, correctivo?}); las vacías se descartan,
     # así que quitar una = mandar la lista sin ella y añadir = agregarla al final.
     actividades_items: Optional[List[dict]] = None
     observaciones: Optional[str] = None
@@ -22200,7 +22217,7 @@ async def patch_report_contenido(
     if body.actividades_items is not None:
         items = _normalize_actividades_items(body.actividades_items)
         sets["actividades_items"] = items
-        sets["actividades"] = "\n".join(i["texto"] for i in items) or None
+        sets["actividades"] = "\n".join(map(_actividad_texto, items)) or None
         sets["gravedad"] = _gravedad_maxima(items, r.get("gravedad") or "verde")
     if body.observaciones is not None:
         sets["observaciones"] = body.observaciones.strip()[:5000] or None
@@ -23910,8 +23927,9 @@ def _informe_limpia(txt: Any, limite: int = INFORME_MAX_CHARS) -> str:
 
 def _informe_bloque_de_reporte(rep: dict, project: Optional[dict] = None) -> dict:
     """Un reporte de campo → un bloque con las secciones de la plantilla. Pura."""
-    items = [_informe_limpia(i.get("texto")) for i in (rep.get("actividades_items") or []) if isinstance(i, dict)]
-    items = [t for t in items if t]
+    marcadas = _normalize_actividades_items(rep.get("actividades_items"))
+    items = [t for t in (_informe_limpia(_actividad_texto(i)) for i in marcadas) if t]
+    solo_correctivo = bool(marcadas) and all(i.get("correctivo") for i in marcadas)
     if not items:
         items = [t for t in (_informe_limpia(x) for x in str(rep.get("actividades") or "").splitlines()) if t]
     equipo = []
@@ -23936,7 +23954,7 @@ def _informe_bloque_de_reporte(rep: dict, project: Optional[dict] = None) -> dic
         "hora": hora,
         "ubicacion": " › ".join(ruta[-3:]) if ruta else "Sin ubicación",
         "area_name": rep.get("area_name") or "",
-        "estatus": _INFORME_ESTATUS[grav],
+        "estatus": _TITULO_CORRECTIVO if solo_correctivo else _INFORME_ESTATUS[grav],
         "gravedad": grav,
         "actividades": items,
         "fuerza_trabajo": ", ".join(_informe_limpia(p, 120) for p in (rep.get("personnel") or []) if p),

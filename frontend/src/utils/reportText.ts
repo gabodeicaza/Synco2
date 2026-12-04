@@ -11,7 +11,7 @@ export interface ReportTextSource {
   /** Semáforo de gravedad; se muestra como emoji junto a "Actividades". */
   gravedad?: string | null;
   /** Actividades con semáforo propio; si vienen, cada una sale con su emoji. */
-  actividades_items?: { texto: string; gravedad?: string | null }[] | null;
+  actividades_items?: { texto: string; gravedad?: string | null; correctivo?: boolean }[] | null;
   activities?: string | null;
   observaciones?: string | null;
   incidencias?: string | null;
@@ -40,6 +40,11 @@ export interface ReportTextOptions {
 
 /** Emoji del semáforo de gravedad (mismo mapa que el backend, `_GRAVEDAD_EMOJI`). */
 export const GRAVEDAD_EMOJI: Record<string, string> = { verde: '🟢', amarillo: '🟡', rojo: '🔴' };
+
+/** Texto de la actividad como sale en informes (mismo criterio que el backend, `_actividad_texto`). */
+export function textoActividad(i: { texto: string; correctivo?: boolean }): string {
+  return i.correctivo ? `Control correctivo: ${i.texto.trim()}` : i.texto.trim();
+}
 
 /** Formatea un valor de `dynamic_data` para texto plano (booleanos → Sí/No, listas → join). */
 export function formatDynamicValue(v: any): string {
@@ -73,7 +78,7 @@ export function buildReportShareText(report: ReportTextSource, opts: ReportTextO
   const actItems = (report.actividades_items || []).filter((i) => (i.texto || '').trim());
   if (actItems.length > 0) {
     // Cada actividad lleva su propio semáforo al inicio de la línea.
-    const lineas = actItems.map((i) => `${GRAVEDAD_EMOJI[i.gravedad || ''] || GRAVEDAD_EMOJI.verde} ${i.texto.trim()}`);
+    const lineas = actItems.map((i) => `${GRAVEDAD_EMOJI[i.gravedad || ''] || GRAVEDAD_EMOJI.verde} ${textoActividad(i)}`);
     sections.push(`*Actividades:*\n${lineas.join('\n')}`);
   } else if (activitiesText) sections.push(`*Actividades:*${GRAVEDAD_EMOJI[report.gravedad || ''] || GRAVEDAD_EMOJI.verde}\n${activitiesText}`);
 
