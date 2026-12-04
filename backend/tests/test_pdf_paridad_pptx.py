@@ -1,6 +1,6 @@
 """El PDF imprime lo mismo que el PPTX: frentes sin actividad en su lugar del árbol, la hoja
-"RECURSOS GENERALES DE LA OBRA", y — con turno nocturno configurado — el turno nocturno
-SIEMPRE justo después del matutino de cada estación (PDF y PPTX)."""
+"RECURSOS GENERALES DE LA OBRA", y — con turno nocturno configurado — la hoja nocturna
+solo en las estaciones con reporte nocturno, después de la matutina (PDF y PPTX)."""
 import asyncio
 import io
 import os
@@ -30,11 +30,12 @@ NODOS = [
 ]
 
 
-async def _sembrar(db, turno: bool):
+async def _sembrar(db, turno: bool, nocturno: bool = False):
     proj = {"id": "p1", "name": "Proyecto Demo", "color_institucional": "#003366",
             "modulos": {"reportes_diarios": {}, "reportes_semanales": {}, "reportes_mensuales": {}}}
     if turno:
-        proj.update({"turno_nocturno_inicio": "20:00", "turno_nocturno_fin": "06:00"})
+        # Ventana que no cruza la medianoche: no recorre el rango del informe.
+        proj.update({"turno_nocturno_inicio": "01:00", "turno_nocturno_fin": "05:00"})
     await db.projects.insert_one(proj)
     for i, (nid, name, parent, depth, leaf, tipo) in enumerate(NODOS):
         await db.location_nodes.insert_one({
@@ -48,16 +49,19 @@ async def _sembrar(db, turno: bool):
         "node_path_names": ["TRAMO I", "ESTACIÓN 1. UNIVERSIDAD"], "title": "Armado",
         "measurement_value": {"cadenamiento": "1+000"},
     })
+    if nocturno:
+        base = await db.reports.find_one({"id": "r0"}, {"_id": 0})
+        await db.reports.insert_one({**base, "id": "noche", "actividades": "Colado nocturno"})
 
 
-def _exportar(tipo: str, turno: bool):
+def _exportar(tipo: str, turno: bool, nocturno: bool = False):
     from mongomock_motor import AsyncMongoMockClient
     db = AsyncMongoMockClient()["t"]
     old = server.db
     server.db = db
     try:
         async def go():
-            await _sembrar(db, turno)
+            await _sembrar(db, turno, nocturno)
             fn = server.export_reports_pdf if tipo == "pdf" else server.export_reports_pptx
             extra = {"estructura_solo": False} if tipo == "pdf" else {}
             resp = await fn(pid="p1", period="week", period_type="semanal", area_id=None, scope=None, user=USER,
@@ -87,10 +91,24 @@ def test_pdf_imprime_frentes_sin_actividad_y_recursos_generales():
 
 
 @pytest.mark.parametrize("tipo", ["pdf", "pptx"])
-def test_turno_nocturno_siempre_despues_del_matutino_de_cada_estacion(tipo):
+def test_sin_reporte_nocturno_no_hay_hojas_de_turno_nocturno(tipo):
     paginas = _exportar(tipo, turno=True)
-    for est in ("ESTACIÓN 1.", "ESTACIÓN 2.", "ESTACIÓN 3."):
-        noche = _idx(paginas, est, "ACCESO AL PREDIO", "TURNO NOCTURNO")
-        dia = [i for i in _idx(paginas, est, "ACCESO AL PREDIO") if i not in noche]
-        assert len(noche) == 1 and len(dia) == 1, (tipo, est, dia, noche)
-        assert dia[0] + 1 == noche[0], (tipo, est, dia, noche)
+    assert not _idx(paginas, "TURNO NOCTURNO"), tipo
+
+
+@pytest.mark.parametrize("tipo", ["pdf", "pptx"])
+def test_turno_nocturno_solo_en_la_estacion_con_reporte_y_despues_del_matutino(tipo, monkeypatch):
+    # El turno se decide por el id del reporte: la prueba no depende de la hora.
+    def separar(reports_by_node, project):
+        dia, noche = {}, {}
+        for nid, reps in reports_by_node.items():
+            for r in reps:
+                (noche if r["id"] == "noche" else dia).setdefault(nid, []).append(r)
+        return dia, noche
+
+    monkeypatch.setattr(server, "separar_reportes_por_turno", separar)
+    paginas = _exportar(tipo, turno=True, nocturno=True)
+    noche = _idx(paginas, "ACCESO AL PREDIO", "TURNO NOCTURNO")
+    assert len(noche) == 1 and "ESTACIÓN 1." in paginas[noche[0]], (tipo, noche)
+    dia = [i for i in _idx(paginas, "ESTACIÓN 1.", "ACCESO AL PREDIO") if i not in noche]
+    assert dia == [noche[0] - 1], (tipo, dia, noche)

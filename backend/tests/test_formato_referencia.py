@@ -152,3 +152,13 @@ def test_parrafo_de_supervision_muy_largo_se_parte_sin_perder_texto():
     assert len(partes) > 2 and all(len(p) <= s._MAX_PARRAFO_SUPERVISION for p in partes)
     assert all(p.startswith("CALIDAD (continúa). ") for p in partes[1:])
     assert " ".join([partes[0]] + [p[len("CALIDAD (continúa). "):] for p in partes[1:]]) == largo
+
+
+def test_el_orden_guardado_no_despega_resumen_ni_croquis_de_su_frente():
+    claves = ["gd", "sub:e1", "lidar:e1", "rep:1", "sub:e2", "sub-noche:e2", "rep:2"]
+    rangos = [{"key": k, "title": k, "start": i, "n": 1} for i, k in enumerate(claves)]
+    cfg = s._sanitize_indice_config({"order": ["sub:e2", "rep:2", "lidar:e1", "sub:e1", "sub-noche:e2",
+                                               "rep:1", "gd"]})
+    plan = s._indice_plan(rangos, cfg, 1, 10, 10)
+    assert [r["key"] for r in plan["ordered"]] == ["rep:2", "sub:e1", "lidar:e1", "rep:1", "sub:e2",
+                                                  "sub-noche:e2", "gd"]

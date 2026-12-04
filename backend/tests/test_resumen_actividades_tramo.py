@@ -283,8 +283,8 @@ def test_pptx_mover_el_resumen_de_avance_arriba_funciona():
 
 @pytest.mark.parametrize("formato", ["pdf", "pptx"])
 def test_orden_del_reporte_encabezado_y_bloque_por_frente(formato):
-    """Mapa → contrato → resumen de avance → por frente: resumen de la
-    estación → todo lo ocurrido → Vuelo LiDAR de esa estación."""
+    """Mapa → contrato → resumen de avance → por frente (diario): resumen de la
+    estación → Vuelo LiDAR de esa estación → todo lo ocurrido."""
     from mongomock_motor import AsyncMongoMockClient
 
     db = AsyncMongoMockClient()["t"]
@@ -315,8 +315,8 @@ def test_orden_del_reporte_encabezado_y_bloque_por_frente(formato):
     lineas = [ln.strip() for ln in _indice_impreso(paginas).splitlines() if ln.strip()]
     ent = {t: int(n) for t, n in zip(lineas, lineas[1:]) if n.isdigit()}
     orden = [ent["Presupuesto 2026"], ent["Datos de contrato"], ent["Resumen de avance"],
-             ent["Resumen · Estación 2"], ent["TRAMO 1 › Estación 2 › Poste S65 · Obra Civil"],
-             ent[TITULO_REPORTE], ent["Vuelo LiDAR · Estación 2"]]
+             ent["Resumen · Estación 2"], ent["Vuelo LiDAR · Estación 2"],
+             ent["TRAMO 1 › Estación 2 › Poste S65 · Obra Civil"], ent[TITULO_REPORTE]]
     assert orden == sorted(set(orden)), f"orden de páginas inesperado: {orden}"
 
 

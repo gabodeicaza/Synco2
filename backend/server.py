@@ -30067,6 +30067,11 @@ def _indice_apply_order(default_keys: List[str], saved_order: List[str]) -> List
     return [next(it) if k in saved_set else k for k in default_keys]
 
 
+# Abren el bloque de su frente: moverlas por separado las despega de sus fotos
+# (y un orden guardado viejo revolvía estaciones, croquis y turnos).
+_INDICE_CLAVES_FIJAS = ("sub:", "sub-noche:", "lidar:")
+
+
 def _indice_ranges(marks: List[tuple], total: int) -> List[dict]:
     """Marcas (clave, título, inicio) en orden de aparición → rangos
     [{key, title, start, n}]. Descarta secciones vacías (marca sin páginas
@@ -30117,7 +30122,8 @@ def _indice_plan(ranges: List[dict], cfg: dict, pre_count: int, first_cap: int, 
     hidden = set(cfg["hidden"])
     # Una sección oculta (ojo tachado en el editor) NO se imprime: ni entrada
     # en el índice ni sus páginas/diapositivas en el documento.
-    ordered = [by_key[k] for k in _indice_apply_order([r["key"] for r in ranges], cfg["order"])
+    movibles = [k for k in cfg["order"] if not k.startswith(_INDICE_CLAVES_FIJAS)]
+    ordered = [by_key[k] for k in _indice_apply_order([r["key"] for r in ranges], movibles)
                if k not in hidden]
     counts = _indice_page_counts(len(ordered), first_cap, next_cap) if cfg["enabled"] else []
     page = pre_count + len(counts) + 1
@@ -34033,11 +34039,10 @@ async def export_reports_pdf(
             _noche = None if es_intertramo else resource_raw_rows_noche_by_subtramo.get(subtramo_id)
             _con_turno = (not es_intertramo) and turno_nocturno_ventana(proj) is not None
             _hay_dia = bool(forzar or totals or has_persistent_content)
-            if _con_turno and (_hay_dia or _noche):
-                # Con turno nocturno configurado, el matutino y el nocturno de la estación
-                # salen SIEMPRE juntos y en ese orden (el que no tenga registros dice "Sin actividades").
+            # El turno nocturno solo sale si la estación tiene algún reporte
+            # nocturno (`_noche`); va después del matutino.
+            if _con_turno and _noche:
                 _hay_dia = True
-                _noche = _noche or {"personal": [], "maquinaria": []}
             if not _hay_dia and not _noche:
                 return
             resumen_subtramos_emitidos.add(subtramo_id)
@@ -34149,8 +34154,11 @@ async def export_reports_pdf(
             if n_subtramo_id != current_subtramo_id:
                 _emit_frentes_sin_actividad(n_subtramo_id)
                 # El resumen abre el bloque del frente: resumen → todo lo
-                # ocurrido → Vuelo LiDAR.
+                # ocurrido → Vuelo LiDAR. En el diario (formato de referencia)
+                # el Vuelo LiDAR va justo después del resumen.
                 _emit_subtramo_summary_core(n_subtramo_id)
+                if data.get("period_type") == "diario":
+                    _emit_lidar_estacion(n_subtramo_id)
             current_subtramo_id = n_subtramo_id
 
             # `node_reps` = reportes narrativos (severidad filtrada, política
@@ -42120,11 +42128,10 @@ async def export_reports_pptx(
             )
             _hay_dia = bool(forzar or personal_rows or maquinaria_rows or has_persistent_content)
             _con_turno = (not es_intertramo) and turno_nocturno_ventana(proj) is not None
-            if _con_turno and (_hay_dia or _noche):
-                # Con turno nocturno configurado, el matutino y el nocturno de la estación
-                # salen SIEMPRE juntos y en ese orden (el que no tenga registros dice "Sin actividades").
+            # El turno nocturno solo sale si la estación tiene algún reporte
+            # nocturno (`_noche`); va después del matutino.
+            if _con_turno and _noche:
                 _hay_dia = True
-                _noche = _noche or {"personal": [], "maquinaria": []}
             if not _hay_dia and not _noche:
                 return
             resumen_subtramos_emitidos.add(subtramo_id)
@@ -42713,7 +42720,9 @@ async def export_reports_pptx(
             any_data = True
             # El resumen del frente abre su bloque (antes cerraba): resumen →
             # todo lo ocurrido → Vuelo LiDAR. Un frente ya impreso no repite.
-            _emit_subtramo_summary_slide(n_subtramo_id, con_lidar=False)
+            # Diario (formato de referencia): información particular → croquis
+            # → fotos. En los demás informes el croquis cierra el bloque.
+            _emit_subtramo_summary_slide(n_subtramo_id, con_lidar=pt_norm == "diario")
             node_path = path_cache.get(n["id"]) or n.get("name", "")
             _titulo_est_fotos = _titulo_ref(nodes_by_id.get(n_subtramo_id) or {"id": n_subtramo_id})
 
