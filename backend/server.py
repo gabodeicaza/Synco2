@@ -12975,7 +12975,12 @@ class _RefLienzo:
                                       int(ancho * mascara.size[1] / mascara.size[0]))
 
     def titulo_frente(self, lineas: List[str]) -> None:
-        self.icono("ref_estacion")
+        # Título de un renglón (Intertramo): ícono un poco más chico y centrado
+        # con él, para no encimarse con la banda ni con la sección de abajo.
+        if len(lineas) == 1:
+            self.icono("ref_estacion", x=0.55, y=2.25, w=1.95)
+        else:
+            self.icono("ref_estacion")
         self.texto(2.76, 2.20, 13.6, 1.88,
                    [{"runs": [(t, 16, True, _REF_GUINDA_TITULO)]} for t in lineas])
 
@@ -42370,20 +42375,6 @@ async def export_reports_pptx(
             col_top = head_y + head_h + Cm(0.15)
             col_h = int(rf_bottom - col_top - Cm(0.2))
 
-            def _icono_area(slide, x, y):
-                """Pictograma de estructura (losa + columnas + base) en color de marca."""
-                w, h = Cm(2.3), Cm(1.1)
-                _wf_rect(slide, x, y, w, int(h * 0.16), fill_rgb=None, line_rgb=READABLE_BRAND_RGB, line_pt=1.75)
-                n = 9
-                for i in range(n):
-                    cx = x + int(w * 0.12) + int((w * 0.76) * i / (n - 1))
-                    _wf_rect(slide, cx, y + int(h * 0.16), int(Pt(1.25)), int(h * 0.5),
-                             fill_rgb=READABLE_BRAND_RGB)
-                _wf_rect(slide, x + int(w * 0.1), y + int(h * 0.16), int(w * 0.8), int(h * 0.5),
-                         fill_rgb=None, line_rgb=READABLE_BRAND_RGB, line_pt=1.25)
-                _wf_rect(slide, x + int(w * 0.04), y + int(h * 0.82), int(w * 0.92), int(h * 0.1),
-                         fill_rgb=None, line_rgb=READABLE_BRAND_RGB, line_pt=1.75)
-
             for grp in grupos_rf:
                 entradas: list = []
                 for b in grp["bloques"]:
@@ -42425,7 +42416,7 @@ async def export_reports_pptx(
                         ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
                         ln.line.width = Pt(2.25)
                     if grp["area"]:
-                        _icono_area(slide, RF_PAD, head_y + Cm(0.15))
+                        _RefLienzo(slide, SW, SH).icono("ref_estacion", 0.35, 2.55)
                         add_text(slide, RF_PAD + Cm(2.6), head_y, rf_col_w - RF_PAD - Cm(2.7), head_h,
                                  grp["area"].upper(),
                                  size=22 if len(grp["area"]) <= 14 else 16, bold=True, color=READABLE_BRAND_RGB)
