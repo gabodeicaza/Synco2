@@ -162,3 +162,55 @@ def test_el_orden_guardado_no_despega_resumen_ni_croquis_de_su_frente():
     plan = s._indice_plan(rangos, cfg, 1, 10, 10)
     assert [r["key"] for r in plan["ordered"]] == ["rep:2", "sub:e1", "lidar:e1", "rep:1", "sub:e2",
                                                   "sub-noche:e2", "gd"]
+
+
+def test_semanal_la_fuerza_de_trabajo_no_se_suma_entre_dias():
+    from datetime import datetime, timezone
+    nodos = {"e1": {"id": "e1", "depth": 1, "parent_id": "r", "name": "Estación 1"}}
+    reps = {"e1": [
+        {"created_at": datetime(2026, 11, 23, 18, tzinfo=timezone.utc), "personnel": ["3 Oficial"], "equipment": []},
+        {"created_at": datetime(2026, 11, 24, 18, tzinfo=timezone.utc), "personnel": ["5 Oficial"], "equipment": []},
+        {"created_at": datetime(2026, 11, 24, 20, tzinfo=timezone.utc), "personnel": ["1 Oficial"], "equipment": []},
+    ]}
+    (fila,) = s._workforce_max_diario(reps, nodos, {})["e1"]["personal"]
+    assert fila["qty"] == 6  # el día de más gente (5 + 1), no 9
+
+
+def test_actividades_del_intertramo_van_bajo_su_poste():
+    nodos = {"i": {"id": "i", "depth": 1, "name": "Intertramo 1-2"},
+             "p2": {"id": "p2", "depth": 2, "parent_id": "i", "name": "S12"},
+             "p1": {"id": "p1", "depth": 2, "parent_id": "i", "name": "Poste C2"}}
+    items = [{"node_id": "p2", "texto": "Relleno de cabezal.\n- Colado de fuste."},
+             {"node_id": "p1", "texto": "Descabece."}]
+    assert s._lineas_por_poste(items, "i", nodos) == [
+        s.ACT_SUBTITULO + "POSTE C2", "Descabece.",
+        s.ACT_SUBTITULO + "POSTE S12", "Relleno de cabezal.", "Colado de fuste."]
+    assert s._lineas_por_poste([], "i", nodos) == []
+
+
+def test_actividades_particulares_lista_las_cinco_categorias_de_la_referencia():
+    catalogo = [{"id": "a", "nombre": "ESTUDIOS Y ANÁLISIS"}, {"id": "b", "nombre": "CONSTRUCCIÓN DE OBRA CIVIL"}]
+    filas = s._act_part_semanal_filas([{"categoria_id": "b", "texto": "Preliminares."}], catalogo)
+    assert [c for c, _ in filas] == list(s._ACT_PART_SEMANAL_BASE)
+    assert filas[0][1] == ["Preliminares."] and filas[1][1] == []
+    con_estudios = s._act_part_semanal_filas([{"categoria_id": "a", "texto": "Topografía"}], catalogo)
+    assert con_estudios[0] == ("ESTUDIOS Y ANÁLISIS", ["Topografía"])
+
+
+def test_semaforo_usa_el_detalle_y_si_no_el_estatus_general():
+    poste = {"estatus_pilas": "concluido", "estatus_cabezal": "en_proceso", "estatus_fuste": "cambio_trayectoria",
+             "estatus_actividades": {"Cabezal::Excavación": "concluido"}}
+    assert s._estatus_actividad_poste(poste, "Pilas", "Colado") == "concluido"
+    assert s._estatus_actividad_poste(poste, "Cabezal", "Excavación") == "concluido"
+    assert s._estatus_actividad_poste(poste, "Cabezal", "Relleno") == "sin_iniciar"
+    assert s._estatus_actividad_poste(poste, "Fuste", "Colado") == "cambio_trayectoria"
+    assert s._estatus_actividad_poste(poste, "Poste", "Montaje") == "sin_iniciar"
+
+
+def test_etiqueta_del_turno_nocturno_es_el_dia_en_que_empezo():
+    from datetime import datetime, timezone
+    proy = {"turno_nocturno_inicio": "20:00", "turno_nocturno_fin": "06:00"}
+    # 03-dic 02:00 en CDMX (08:00 UTC) pertenece a la noche del 02.
+    assert s._etiqueta_noche([{"created_at": datetime(2026, 12, 3, 8, tzinfo=timezone.utc)}], proy) == "02DIC26"
+    assert s._etiqueta_noche([], proy) == ""
+

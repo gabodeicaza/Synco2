@@ -173,7 +173,11 @@ def test_export_los_tres_formatos():
         textos += [sh.text_frame.text for sh in sl.shapes if sh.has_text_frame]
         textos += [c.text for sh in sl.shapes if getattr(sh, "has_table", False) and sh.has_table for r in sh.table.rows for c in r.cells]
     plano = "\n".join(textos)
-    assert "ESTACIÓN 1. UNIVERSIDAD · ACTIVIDADES DESGLOSADAS" in plano and "Asistencia a reunión de seguimiento" in plano
+    # Semanal PPTX: una lámina por frente, como la referencia (no la tabla del final).
+    for esperado in ("ACTIVIDADES DESGLOSADAS", "Topografía: Asistencia a reunión de seguimiento",
+                     "CONSTRUCCIÓN DE OBRA CIVIL", "Sin actividades ésta semana"):
+        assert esperado in plano, esperado
+    assert "UNIVERSIDAD · ACTIVIDADES DESGLOSADAS" not in plano
     from docx import Document
     d = Document(io.BytesIO(_exportar("docx")))
     plano_d = "\n".join([p.text for p in d.paragraphs] + [c.text for t in d.tables for r in t.rows for c in r.cells])

@@ -119,7 +119,7 @@ def test_recursos_generales_de_la_obra_con_subtitulos_y_sin_el_titulo_anterior()
     slides = _slides(con_reportes=True)
     (i,) = _idx(slides, "RECURSOS GENERALES DE LA OBRA", "FRENTE")
     (j,) = _idx(slides, "RECURSOS GENERALES DE LA OBRA", "ESTACIÓN", "Sin equipo")
-    assert "FUERZA DE TRABAJO" in slides[i] and "MAQUINARIA Y EQUIPO" in slides[j] and j == i + 1
+    assert "FUERZA DE TRABAJO" in slides[i] and "MAQUINARIA Y EQUIPO" in slides[j] and j == i  # semanal: misma lámina
     assert not any("RESUMEN POR FRENTE" in t for t in slides)
     indice = slides[1]
     assert "Recursos generales de la obra" in indice and "Resumen por frente" not in indice

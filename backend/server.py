@@ -12739,6 +12739,129 @@ def _alinear_operadores(personal: List[dict], maquinaria: List[dict]) -> List[tu
     return [(f[0], f[1]) for f in filas]
 
 
+def _etiqueta_noche(reportes: List[dict], project: Optional[dict]) -> str:
+    """"02DIC26": el día en que EMPEZÓ el turno nocturno de esos reportes (el
+    más antiguo). Una captura de madrugada, antes del fin de un turno que cruza
+    la medianoche, es del día anterior. Sin fechas → "". Pura."""
+    ventana = turno_nocturno_ventana(project)
+    dias = []
+    for r in reportes:
+        c = r.get("created_at")
+        if not isinstance(c, datetime):
+            continue
+        local = (c if c.tzinfo else c.replace(tzinfo=timezone.utc)).astimezone(zona_proyecto(project))
+        d = local.date()
+        if ventana and ventana[0] > ventana[1] and local.hour * 60 + local.minute < ventana[1]:
+            d -= timedelta(days=1)
+        dias.append(d)
+    if not dias:
+        return ""
+    d = min(dias)
+    return f"{d.day:02d}{_MESES_ES_CORTOS[d.month - 1].upper()}{d.year % 100:02d}"
+
+
+def _workforce_max_diario(reports_by_node: dict, nodes_by_id: dict, project: Optional[dict]) -> dict:
+    """Fuerza de trabajo / maquinaria del informe SEMANAL: lo que hubo en obra,
+    no la suma de los días. Por frente y puesto/equipo, la cantidad del día en
+    que más hubo. Misma forma que `_workforce_consolidated_by_subtramo`. Pura."""
+    por_dia: dict = {}
+    for node_id, reps in reports_by_node.items():
+        for r in reps:
+            c = r.get("created_at")
+            dia = None
+            if isinstance(c, datetime):
+                dia = (c if c.tzinfo else c.replace(tzinfo=timezone.utc)).astimezone(zona_proyecto(project)).date()
+            por_dia.setdefault(dia, {}).setdefault(node_id, []).append(r)
+    maximo: dict = {}
+    for reps_del_dia in por_dia.values():
+        for sid, cats in _workforce_consolidated_by_subtramo(reps_del_dia, nodes_by_id).items():
+            destino = maximo.setdefault(sid, {"personal": {}, "maquinaria": {}})
+            for cat, filas in cats.items():
+                for f in filas:
+                    clave = (f["desc"], f["ubicacion"])
+                    destino[cat][clave] = max(destino[cat].get(clave, 0), f["qty"])
+    return {
+        sid: {cat: sorted(({"desc": d, "ubicacion": u, "qty": q} for (d, u), q in kv.items()),
+                          key=lambda f: (-f["qty"], f["desc"].lower()))
+              for cat, kv in cats.items()}
+        for sid, cats in maximo.items()
+    }
+
+
+def _lineas_por_poste(items: list, sid: str, nodes_by_id: dict) -> List[str]:
+    """Actividades de un Intertramo agrupadas bajo "POSTE X", como la
+    referencia. `items`: los del hub de Actividades Generales. Sin ninguna de
+    un poste devuelve [] (se usa la lista corrida). Pura."""
+    propias: List[str] = []
+    postes: dict = {}
+    for it in items:
+        nid = it.get("node_id")
+        texto = (it.get("texto") or "").strip()
+        if not texto or it.get("nivel") == NIVEL_GENERAL or nid not in nodes_by_id:
+            continue
+        if _subtramo_id_for(nid, nodes_by_id) != sid:
+            continue
+        cur = nodes_by_id[nid]
+        vistos = set()
+        while cur["id"] != sid and cur.get("parent_id") != sid and cur["id"] not in vistos:
+            vistos.add(cur["id"])
+            cur = nodes_by_id.get(cur.get("parent_id")) or cur
+        lineas = [ln.strip().lstrip("•-").strip() for ln in texto.split("\n") if ln.strip()]
+        (propias if cur["id"] == sid else postes.setdefault(cur["id"], [])).extend(lineas)
+    if not postes:
+        return []
+    salida = list(dict.fromkeys(propias))
+    for pid_poste in sorted(postes, key=lambda i: _nodo_key(nodes_by_id[i])):
+        nombre = re.sub(r"(?i)^\s*poste\s+", "", nodes_by_id[pid_poste].get("name") or "").strip()
+        salida.append(ACT_SUBTITULO + f"POSTE {nombre}")
+        salida.extend(dict.fromkeys(postes[pid_poste]))
+    return salida
+
+
+# Categorías que el semanal de referencia lista SIEMPRE en "ACTIVIDADES DESGLOSADAS".
+_ACT_PART_SEMANAL_BASE = ("CONSTRUCCIÓN DE OBRA CIVIL", "SISTEMA ELECTROMECÁNICO", "ACABADOS E INSTALACIONES",
+                          "INSTALACIONES ESPECIALES", "CERTIFICACIÓN")
+
+
+def _act_part_semanal_filas(registros: List[dict], catalogo: List[dict]) -> List[tuple]:
+    """[(categoría, [actividades])] de un frente: las cinco de la referencia
+    siempre, y las demás del catálogo solo si tienen registros. Pura."""
+    norma = _minusculas_sin_acentos
+    nombres = [c["nombre"] for c in catalogo]
+    por_cat: dict = {}
+    for r in sorted(registros, key=lambda r: (r.get("fecha") or "", str(r.get("created_at") or ""))):
+        cat = next((c["nombre"] for c in catalogo if c["id"] == r.get("categoria_id")),
+                   r.get("categoria_nombre") or "Otras")
+        sub = (r.get("subcategoria") or "").strip()
+        por_cat.setdefault(norma(cat), []).append(f"{sub}: {r['texto']}" if sub else r["texto"])
+        nombres.append(cat)
+    base = [norma(b) for b in _ACT_PART_SEMANAL_BASE]
+    salida, vistas = [], set()
+    for nombre in nombres + list(_ACT_PART_SEMANAL_BASE):
+        clave = norma(nombre)
+        if clave in vistas or (clave not in base and clave not in por_cat):
+            continue
+        vistas.add(clave)
+        salida.append((nombre.upper(), por_cat.get(clave, [])))
+    return salida
+
+
+_SEMAFORO_COLOR = {"cambio_trayectoria": "000000", "sin_iniciar": "FF0000",
+                   "en_proceso": "FFC000", "concluido": "00B050"}
+
+
+def _estatus_actividad_poste(poste: dict, elemento: str, actividad: str) -> str:
+    """Estatus de una actividad de un poste para el semáforo: el detalle del
+    tab Postes; si ese elemento no tiene detalle, su estatus general. Pura."""
+    general = poste.get(f"estatus_{_minusculas_sin_acentos(elemento).strip()}")
+    if general == "cambio_trayectoria":
+        return general
+    detalle = poste.get("estatus_actividades") or {}
+    if any(k.startswith(f"{elemento}::") for k in detalle):
+        general = detalle.get(f"{elemento}::{actividad}")
+    return general if general in _SEMAFORO_COLOR else "sin_iniciar"
+
+
 def _titulo_frente_ref(nodo: Optional[dict], ordinal: Optional[int], etiqueta: str,
                        nombre_alterno: str = "") -> List[str]:
     """Líneas del título de un frente como en la referencia: ["ESTACIÓN 1.",
@@ -27334,6 +27457,17 @@ def _fecha_portada_larga(start_dt, end_dt) -> str:
     return _fmt_rango_dias_es(d1.isoformat(), d2.isoformat())
 
 
+def _fecha_portada_semanal(start_dt, end_dt) -> str:
+    """Portada del semanal como la referencia: '23 DE NOV DE 2026 AL 28 DE NOV DE 2026'."""
+    try:
+        d1, d2 = (datetime.strptime(_fmt_fecha_dd_mm_yyyy(d), "%d-%m-%Y").date() for d in (start_dt, end_dt))
+    except ValueError:
+        return _fecha_portada_larga(start_dt, end_dt)
+    if d1 == d2:
+        return _fecha_portada_larga(start_dt, end_dt)
+    return " AL ".join(f"{d.day:02d} DE {_MESES_ES_ABREV[d.month - 1].upper()} DE {d.year}" for d in (d1, d2))
+
+
 def _fmt_fecha_dd_mm_yyyy_hhmm(dt) -> str:
     """Formato DD-MM-YYYY HH:MM en zona horaria America/Mexico_City."""
     try:
@@ -30069,7 +30203,7 @@ def _indice_apply_order(default_keys: List[str], saved_order: List[str]) -> List
 
 # Abren el bloque de su frente: moverlas por separado las despega de sus fotos
 # (y un orden guardado viejo revolvía estaciones, croquis y turnos).
-_INDICE_CLAVES_FIJAS = ("sub:", "sub-noche:", "lidar:")
+_INDICE_CLAVES_FIJAS = ("sub:", "sub-noche:", "lidar:", "actpart:", "semaforo:")
 
 
 def _indice_ranges(marks: List[tuple], total: int) -> List[dict]:
@@ -34049,7 +34183,8 @@ async def export_reports_pdf(
             if not _acts_sub and (forzar or _con_turno):
                 _acts_sub = ["Sin actividades"]
             _banda_pdf["t"] = "INFORMACIÓN PARTICULAR"
-            if _hay_dia:
+            def _hoja_dia():
+                nonlocal page_num
                 _indice_mark(f"sub:{subtramo_id}", f"Información particular · {subtramo_node.get('name') or 'Subtramo'}")
                 personal_rows = (totals or {}).get("personal") or []
                 maquinaria_rows = (totals or {}).get("maquinaria") or []
@@ -34089,7 +34224,8 @@ async def export_reports_pdf(
                         subtramo_node, (acceso_node.get("name") if acceso_node else None))
                 c.showPage()
                 page_num += 1
-            if _noche:
+            def _hoja_noche():
+                nonlocal page_num
                 # Misma estación (mismo "ESTACIÓN N.", mismo nombre), segunda
                 # hoja con SOLO lo capturado en el turno nocturno.
                 _indice_mark(f"sub-noche:{subtramo_id}",
@@ -34120,6 +34256,12 @@ async def export_reports_pdf(
                     subtramo_node, (acceso_node.get("name") if acceso_node else None), TURNO_NOCTURNO_ETIQUETA)
                 c.showPage()
                 page_num += 1
+            # En el diario el turno nocturno va primero, como en la referencia.
+            hojas = [_hoja_dia] if _hay_dia else []
+            if _noche:
+                hojas.insert(0 if data.get("period_type") == "diario" else len(hojas), _hoja_noche)
+            for hoja in hojas:
+                hoja()
 
         # Frentes (Estación/Intertramo) SIN ningún reporte en el período: se imprimen igual,
         # con "Sin actividad", en su lugar del orden del árbol (igual que el PPTX).
@@ -40414,6 +40556,13 @@ async def export_reports_pptx(
     resource_consolidated_noche_by_subtramo = _workforce_consolidated_by_subtramo(_wf_noche, nodes_by_id)
     actividades_by_subtramo = _actividades_by_subtramo(_wf_dia, nodes_by_id)
     actividades_noche_by_subtramo = _actividades_by_subtramo(_wf_noche, nodes_by_id)
+    # Formato de referencia (diario y semanal).
+    es_semanal = pt_norm == "semanal"
+    formato_ref = pt_norm in ("diario", "semanal")
+    if es_semanal:  # lo que hubo en obra, no la suma de los días de la semana
+        resource_consolidated_by_subtramo = _workforce_max_diario(workforce_reports_by_node, nodes_by_id, proj)
+        resource_consolidated_dia_by_subtramo = _workforce_max_diario(_wf_dia, nodes_by_id, proj)
+        resource_consolidated_noche_by_subtramo = _workforce_max_diario(_wf_noche, nodes_by_id, proj)
     # Numeración "ESTACIÓN N." del título de la slide-resumen por Subtramo —
     # ver la misma nota en export_reports_pdf.
     _subtramo_ordinal = _ordinales_estacion(nodes_by_id)
@@ -40491,9 +40640,25 @@ async def export_reports_pptx(
     # para este proyecto — ver _gather_modulos_export_data.
     modulos_categoria = _modulos_categoria_para_export(period_type, period)
     modulos_data = await _gather_modulos_export_data(pid, proj, start_dt, end_dt, modulos_categoria)
-    if modulos_categoria == "reportes_diarios":
+    if formato_ref:  # el croquis ya lleva la línea de tapial
         _tapial_sin_repetir_croquis(modulos_data)
     firma_cierre = _cierre_firma(proj, modulos_categoria, start_dt, end_dt)
+
+    # Semanal: "ACTIVIDADES PARTICULARES" va en cada frente (no al final).
+    act_part_por_frente: dict = {}
+    act_part_cat: list = []
+    act_part_activo = es_semanal and bool(
+        _sanitize_modulos(proj.get("modulos")).get("reportes_semanales", {}).get("actividades_particulares"))
+    if act_part_activo:
+        for _r in await db.actividades_particulares.find({
+            "project_id": pid, **_jerarquia_q("reportes_semanales"),
+            "fecha": {"$gte": start_dt.astimezone(MX_TZ).date().isoformat(),
+                      "$lte": end_dt.astimezone(MX_TZ).date().isoformat()},
+        }).to_list(length=5000):
+            if _r.get("node_id") in nodes_by_id:
+                act_part_por_frente.setdefault(_subtramo_id_for(_r["node_id"], nodes_by_id), []).append(_r)
+        act_part_cat = await db.act_part_cat.find({"project_id": pid}).sort("orden", 1).to_list(length=200)
+        modulos_data["actividades_particulares"] = None
 
     # Título ejecutivo dependiendo del tipo de reporte.
     _report_title_map = {
@@ -40903,6 +41068,18 @@ async def export_reports_pptx(
         def _vineta(texto: str, size: float = 12) -> dict:
             return {"runs": [(texto, size, False, "000000")], "vineta": True}
 
+        def _linea_act(texto: str, size: float = 12) -> dict:
+            """Viñeta, o subtítulo en negritas ("POSTE S12", "ACTIVIDADES NOCTURNAS:")."""
+            if texto.startswith(ACT_SUBTITULO):
+                return {"runs": [(texto[len(ACT_SUBTITULO):], size, True, "000000")]}
+            return _vineta(texto, size)
+
+        # Sufijo del título mientras se dibuja un turno (" NOCTURNO (02DIC26)", " DIURNO").
+        _sufijo_titulo = [""]
+
+        def _con_sufijo(titulo: list, sufijo: str) -> list:
+            return titulo[:-1] + [f"{titulo[-1]}{sufijo}"] if titulo and sufijo else titulo
+
         def _actividades_que_caben(actividades: list, alto_cm: float) -> tuple:
             """(letra, las que caben, el resto) para una columna de 15.4 cm."""
             for size in (12, 11, 10.5):
@@ -40937,7 +41114,9 @@ async def export_reports_pptx(
                 _sub_recursos_resto_pptx.update({"pares": [], "totales": None})
 
             titulo = _titulo_ref(subtramo_node, acceso_node_label)
-            if turno_label:
+            if _sufijo_titulo[0]:
+                titulo = _con_sufijo(titulo, _sufijo_titulo[0])
+            elif turno_label:
                 titulo = titulo[:-1] + [f"{titulo[-1]} ({turno_label.upper()})"]
             if recursos_continuacion:
                 titulo = titulo[:-1] + [f"{titulo[-1]} (CONTINÚA)"]
@@ -40973,8 +41152,9 @@ async def export_reports_pptx(
                 size, caben, resto = _actividades_que_caben(
                     list(actividades or []) or ["Sin actividades"], 18.1 - y_act - 1.15)
                 L.texto(0.53, y_act, 16.08, max(1.2, 18.2 - y_act),
-                        [_titulo_seccion("SE SUPERVISA LAS SIGUIENTES ACTIVIDADES"), {"runs": [(" ", 12, False, "000000")]}]
-                        + [_vineta(a, size) for a in caben])
+                        [_titulo_seccion("ACTIVIDADES" if es_semanal else "SE SUPERVISA LAS SIGUIENTES ACTIVIDADES"),
+                         {"runs": [(" ", 12, False, "000000")]}]
+                        + [_linea_act(a, size) for a in caben])
             if continuacion:
                 return resto
 
@@ -41076,10 +41256,15 @@ async def export_reports_pptx(
 
             y_act = y_tabla + sum(altos) + 0.2
             size, caben, resto = _actividades_que_caben(acts, max(0.5, 18.1 - y_act - 0.65))
-            if resto:
+            # Un subtítulo "POSTE X" nunca queda solo al final.
+            while resto and len(caben) > 1 and caben[-1].startswith(ACT_SUBTITULO):
+                resto.insert(0, caben.pop())
+            if resto and not formato_ref:
                 caben = caben[:-1] + [f"{caben[-1]}  (+ {len(resto)} más…)"]
+                resto = []
+            encabezado = [] if es_semanal else [_titulo_seccion("SE SUPERVISA LAS SIGUIENTES ACTIVIDADES")]
             L.texto(0.53, y_act, 15.81, max(0.9, 18.2 - y_act),
-                    [_titulo_seccion("SE SUPERVISA LAS SIGUIENTES ACTIVIDADES")] + [_vineta(a, size) for a in caben])
+                    encabezado + [_linea_act(a, size) for a in caben])
 
             L.divisor()
             pares = _alinear_operadores(personal_rows, maquinaria_rows)
@@ -41094,6 +41279,102 @@ async def export_reports_pptx(
                 L = _RefLienzo(_clone_membrete(), SW, SH)
                 L.titulo_frente(titulo[:-1] + [f"{titulo[-1]} (CONTINÚA)"])
                 L.divisor()
+
+            while resto:  # actividades que no cupieron: lámina(s) de continuación
+                L = _RefLienzo(_clone_membrete(), SW, SH)
+                L.titulo_frente(titulo[:-1] + [f"{titulo[-1]} (CONTINÚA)"])
+                size, caben, sobran_acts = _actividades_que_caben(resto, 13.0)
+                L.texto(0.53, 4.3, 15.81, 13.9, [_linea_act(a, size) for a in caben])
+                if len(sobran_acts) >= len(resto):
+                    break
+                resto = sobran_acts
+
+        def _emit_act_part_frente(sid: str) -> None:
+            """Semanal: "ACTIVIDADES PARTICULARES" del frente (estaciones siempre;
+            intertramos solo con registros)."""
+            if not act_part_activo:
+                return
+            nodo = nodes_by_id.get(sid) or {"id": sid}
+            regs = act_part_por_frente.pop(sid, None)
+            if regs is None and (_nodo_es_intertramo(nodo) or nodo.get("depth") != 1):
+                return
+            filas = []  # (texto, es_categoría, alto)
+            for categoria, textos in _act_part_semanal_filas(regs or [], act_part_cat):
+                filas.append((categoria, True, 0.62))
+                for t in textos or ["Sin actividades ésta semana"]:
+                    filas.append((t, False, max(0.62, _ref_lineas(t, 30.8, 11) * 0.48 + 0.12)))
+            _indice_mark(f"actpart:{sid}", f"Actividades particulares · {nodo.get('name') or 'Frente'}")
+            while filas:
+                pagina, usado = [], 0.0
+                while filas and (not pagina or usado + filas[0][2] <= 12.9):
+                    usado += filas[0][2]
+                    pagina.append(filas.pop(0))
+                _banda_actual[0] = "ACTIVIDADES PARTICULARES"
+                L = _RefLienzo(_clone_membrete(), SW, SH)
+                L.titulo_frente(_titulo_ref(nodo))
+                L.texto(1.6, 4.1, 14.0, 0.8, [_titulo_seccion("ACTIVIDADES DESGLOSADAS", _REF_GUINDA_TITULO)])
+                celdas = [[{"t": t, "size": 12, "bold": True, "color": "FFFFFF", "fill": _REF_GUINDA} if es_cat
+                           else {"t": t, "size": 11, "align": "l"}] for t, es_cat, _ in pagina]
+                L.tabla(1.0, 5.1, [31.8], [h for _, _, h in pagina], celdas,
+                        borde=_REF_BORDE_PUNTEADO, punteado=True)
+
+        def _emit_semaforo_intertramo(sid: str) -> None:
+            """Semanal: "SEMÁFORO DE AVANCE DE POSTES" del intertramo, con las
+            actividades de la plantilla de postes del proyecto."""
+            nodo = nodes_by_id.get(sid) or {}
+            etapas = [e for e in etapas_poste_de(proj) if e.get("actividades")]
+            postes = sorted((n for n in nodes_by_id.values() if n.get("parent_id") == sid), key=_nodo_key)
+            if not etapas or not postes:
+                return
+            frentes = sorted((n for n in nodes_by_id.values()
+                              if n.get("depth") == 1 and n.get("parent_id") == nodo.get("parent_id")), key=_nodo_key)
+            ids = [n["id"] for n in frentes]
+            pos = ids.index(sid) if sid in ids else -1
+            antes = next((n for n in reversed(frentes[:max(pos, 0)]) if not _nodo_es_intertramo(n)), None)
+            despues = next((n for n in frentes[pos + 1:] if not _nodo_es_intertramo(n)), None)
+            columnas = [(e["nombre"], a) for e in etapas for a in e["actividades"]]
+            ancho_col = round((32.0 - 1.7) / len(columnas), 3)
+            anchos = [1.7] + [ancho_col] * len(columnas)
+            enc = {"bold": True, "size": 8}
+            fila_el = [dict(enc, t="")]
+            for e in etapas:
+                n_act = len(e["actividades"])
+                fila_el += [dict(enc, t=e["nombre"].upper(), span=n_act)] + [{}] * (n_act - 1)
+            fila_act = [dict(enc, t="POSTE")] + [dict(enc, t=a.upper(), size=6.5) for _, a in columnas]
+
+            def _franja(est: Optional[dict]) -> list:
+                nombre = (est or {}).get("name") or ""
+                return [{"t": nombre.upper(), "span": len(anchos), "size": 8, "align": "l", "fill": "D9D9D9"}] \
+                    + [{}] * (len(anchos) - 1)
+
+            _indice_mark(f"semaforo:{sid}", f"Semáforo de postes · {nodo.get('name') or 'Intertramo'}")
+            por_pagina = 24
+            for ini in range(0, len(postes), por_pagina):
+                pagina = postes[ini:ini + por_pagina]
+                _banda_actual[0] = "INFORMACIÓN PARTICULAR"
+                L = _RefLienzo(_clone_membrete(), SW, SH)
+                L.titulo_frente(_titulo_ref(nodo))
+                for x, y, estatus, texto in ((6.0, 4.5, "cambio_trayectoria", "En proceso cambio de trayectoria"),
+                                             (6.0, 5.1, "sin_iniciar", "Sin iniciar"),
+                                             (15.0, 4.5, "en_proceso", "En proceso"),
+                                             (15.0, 5.1, "concluido", "Concluido")):
+                    L.texto(x, y, 8.8, 0.7, [{"runs": [("● ", 13, True, _SEMAFORO_COLOR[estatus]),
+                                                       (texto, 10, False, "000000")]}])
+                L.texto(21.0, 4.8, 11.5, 0.8, [{"runs": [("SEMÁFORO DE AVANCE DE POSTES", 11, True, "000000")]}])
+                celdas, altos = [fila_el, fila_act], [0.55, 0.95]
+                celdas.append(_franja(antes))
+                altos.append(0.45)
+                alto_poste = min(0.55, 10.4 / len(pagina))
+                for p in pagina:
+                    nombre = re.sub(r"(?i)^\s*poste\s+", "", p.get("name") or "") or "—"
+                    celdas.append([{"t": nombre, "size": 8, "bold": True}] + [
+                        {"t": "●", "size": 15 if alto_poste >= 0.45 else 11,
+                         "color": _SEMAFORO_COLOR[_estatus_actividad_poste(p, el, act)]}
+                        for el, act in columnas])
+                    altos.append(alto_poste)
+                celdas.append(_franja(despues))
+                altos.append(0.45)
+                L.tabla(0.9, 5.9, anchos, altos, celdas, borde="7F7F7F", margen=0.03)
 
         _emitted_recuento_general_title = False
 
@@ -41311,6 +41592,10 @@ async def export_reports_pptx(
                 # Con plantilla el título va en la banda; sin ella se escribe aquí.
                 if tpl_master_slide is None:
                     L.texto(0.5, 0.6, 22.0, 1.2, [{"runs": [(_banda_actual[0], 18, True, _REF_GUINDA)]}])
+            if es_semanal:
+                _recursos_en_una_lamina(filas, enc, _titulo_sin_membrete)
+                return
+
             # --- Fuerza de trabajo -------------------------------------------
             total_personas = sum(f["personas"] for f in filas)
             por_pagina = 22
@@ -41366,6 +41651,54 @@ async def export_reports_pptx(
                     L.tabla(0.89 if ci == 0 else 17.37, 5.18, [3.08, 9.82, 2.57],
                             [1.07] + [_alto(f) for f in columna] + [0.91], celdas,
                             borde=_REF_BORDE_PUNTEADO, punteado=True)
+
+        def _recursos_en_una_lamina(filas: list, enc: dict, titulo_sin_membrete) -> None:
+            """Semanal: Fuerza de trabajo (izquierda) y Maquinaria (derecha) en la
+            misma lámina; la maquinaria que no quepa sigue en otra(s)."""
+            def _alto(f):
+                return max(0.62, _ref_lineas(f["equipos"], 9.4, 10) * 0.42 + 0.15)
+
+            paginas, actual, usado = [], [], 0.0
+            for f in filas:
+                h = _alto(f)
+                if actual and usado + h > 18.15 - 4.75 - 0.9 - 0.7:
+                    paginas.append(actual)
+                    actual, usado = [], 0.0
+                actual.append(f)
+                usado += h
+            paginas.append(actual)
+            total_personas = sum(f["personas"] for f in filas)
+            total_equipos = sum(f["equipos_qty"] for f in filas)
+            for pi, pagina in enumerate(paginas):
+                _banda_actual[0] = "RECURSOS GENERALES DE LA OBRA"
+                L = _RefLienzo(_clone_membrete(), SW, SH)
+                titulo_sin_membrete(L)
+                L.divisor()
+                if pi == 0:
+                    L.icono("ref_fuerza", 3.6, 2.9, 2.5)
+                    L.texto(6.4, 3.05, 9.0, 1.0, [{"runs": [("FUERZA DE TRABAJO", 14, True, _REF_GUINDA)]}])
+                    alto = min(0.62, (18.15 - 4.75 - 0.8) / (len(filas) + 1))
+                    celdas = [[dict(enc, t="FRENTE", size=11), dict(enc, t="CANTIDAD", size=11)]]
+                    for f in filas:
+                        celdas.append([{"t": f["etiqueta"], "size": 10 if alto >= 0.5 else 8},
+                                       {"t": f"{f['personas']} Persona" + ("" if f["personas"] == 1 else "s"),
+                                        "size": 10 if alto >= 0.5 else 8}])
+                    celdas.append([{"t": "TOTAL", "bold": True}, {"t": total_personas, "bold": True}])
+                    L.tabla(2.9, 4.75, [5.9, 5.9], [0.8] + [alto] * (len(celdas) - 1), celdas,
+                            borde=_REF_BORDE_PUNTEADO, punteado=True, margen=0.0)
+                L.icono("ref_maquinaria", 20.2, 2.35, 2.1)
+                L.texto(22.8, 3.05, 9.5, 1.0, [{"runs": [("MAQUINARIA Y EQUIPO", 14, True, _REF_GUINDA)]}])
+                celdas = [[dict(enc, t="ESTACIÓN", size=11), dict(enc, t="MAQUINARIA Y EQUIPO", size=11),
+                           dict(enc, t="CANTIDAD", size=11)]]
+                altos = [0.9]
+                for f in pagina:
+                    celdas.append([{"t": f["etiqueta"], "size": 10}, {"t": f["equipos"], "align": "j", "size": 10},
+                                   {"t": f["equipos_qty"], "size": 10}])
+                    altos.append(_alto(f))
+                if pi == len(paginas) - 1:
+                    celdas.append([{"t": ""}, {"t": "TOTAL", "bold": True}, {"t": total_equipos, "bold": True}])
+                    altos.append(0.7)
+                L.tabla(17.7, 4.75, [3.0, 9.8, 2.5], altos, celdas, borde=_REF_BORDE_PUNTEADO, punteado=True)
 
         def _emit_modulos_closing_slides(datos: Optional[dict] = None) -> None:
             """Slides de cierre GENÉRICAS del sistema Multi-Proyecto Modular:
@@ -42072,6 +42405,77 @@ async def export_reports_pptx(
                 _indice_mark(f"lidar:{subtramo_id}", f"Vuelo LiDAR · {nombre}")
                 _emit_modulos_closing_slides({"fotos_lidar_estacion": _lidar_modulo_estacion(nombre, items)})
 
+        # Estaciones con reporte nocturno: en el formato de referencia sus fotos
+        # se separan por turno y los títulos lo dicen.
+        _ids_noche = {r.get("id") for reps in _wf_noche.values() for r in reps}
+        _sids_turnos = {sid for sid in resource_consolidated_noche_by_subtramo
+                        if formato_ref and not _nodo_es_intertramo(nodes_by_id.get(sid))}
+        _noche_por_emitir: set = set()  # semanal: las fotos nocturnas cierran el frente
+
+        def _sufijo_turno(sid: str, noche: bool) -> str:
+            if not noche:
+                return " DIURNO"
+            if es_semanal:
+                return " NOCTURNO"
+            etiqueta = _etiqueta_noche(
+                [r for nid, reps in _wf_noche.items() if _subtramo_id_for(nid, nodes_by_id) == sid for r in reps], proj)
+            return f" NOCTURNO ({etiqueta})" if etiqueta else " NOCTURNO"
+
+        def _titulo_fotos(sid: str, noche: bool = False) -> list:
+            titulo = _titulo_ref(nodes_by_id.get(sid) or {"id": sid})
+            return _con_sufijo(titulo, _sufijo_turno(sid, noche)) if sid in _sids_turnos else titulo
+
+        def _emit_fotos(reps: list, titulo: list, clave: str, ruta: str) -> None:
+            """Láminas de fotos de los reportes de UN nodo. En diario y semanal, si
+            algún reporte dejaría media lámina vacía, las fotos del nodo se juntan
+            de dos en dos (una sola sección "Fotos · …" en el índice); si no, cada
+            reporte conserva su sección. Los ocultos en el índice no se mezclan."""
+            def _pies(r: dict) -> list:
+                general = ((r.get("observaciones") or r.get("notes") or "").strip()
+                           or (r.get("incidencias") or "").strip() or "—")
+                caps = r.get("photo_captions") or []
+                return [(img, ((caps[i] if i < len(caps) else "") or "").strip() or general)
+                        for i, img in enumerate(r.get("images") or [])]
+
+            ocultas = set(indice_cfg["hidden"])
+            juntos = [r for r in reps if r.get("images") and f"rep:{r.get('id')}" not in ocultas]
+            n_fotos = sum(len(r["images"]) for r in juntos)
+            if formato_ref and sum((len(r["images"]) + 1) // 2 for r in juntos) > (n_fotos + 1) // 2:
+                _indice_mark(f"fotos:{clave}", f"Fotos · {ruta}")
+                fotos = [f for r in juntos for f in _pies(r)]
+                for i in range(0, len(fotos), 2):
+                    _pair_slide((fotos[i:i + 2] + [None])[:2], titulo)
+            else:
+                juntos = []
+            ya = {id(r) for r in juntos}
+            for r in reps:
+                if id(r) in ya:
+                    continue
+                _indice_mark(f"rep:{r.get('id')}", _indice_titulo_reporte(r))
+                fotos = _pies(r)
+                if not fotos:
+                    # Reporte sin fotos → 1 lámina solo con la observación.
+                    general = ((r.get("observaciones") or r.get("notes") or "").strip()
+                               or (r.get("incidencias") or "").strip() or "—")
+                    _pair_slide([(None, general), None], titulo)
+                    continue
+                for i in range(0, len(fotos), 2):
+                    _pair_slide((fotos[i:i + 2] + [None])[:2], titulo)
+
+        def _emit_fotos_noche(sid: str) -> None:
+            for n in leaf_nodes:
+                if _subtramo_id_for(n["id"], nodes_by_id) != sid:
+                    continue
+                reps = [r for r in reports_by_node.get(n["id"]) or [] if r.get("id") in _ids_noche]
+                if reps:
+                    _emit_fotos(reps, _titulo_fotos(sid, noche=True), f"{n['id']}:noche",
+                                path_cache.get(n["id"]) or n.get("name", ""))
+
+        def _cerrar_noche_pendiente() -> None:
+            for sid in list(_noche_por_emitir):
+                _noche_por_emitir.discard(sid)
+                _emit_fotos_noche(sid)
+
         def _emit_subtramo_summary_slide(subtramo_id: Optional[str], forzar: bool = False,
                                          con_lidar: bool = True) -> None:
             """Slide de resumen de la estación, abriendo su bloque. Con
@@ -42135,8 +42539,23 @@ async def export_reports_pptx(
             if not _hay_dia and not _noche:
                 return
             resumen_subtramos_emitidos.add(subtramo_id)
+            _con_turnos = subtramo_id in _sids_turnos and bool(_noche)
+            if es_semanal and _con_turnos:
+                # Semanal: una sola lámina con los dos turnos.
+                _todo = resource_consolidated_by_subtramo.get(subtramo_id) or {}
+                personal_rows = _todo.get("personal") or []
+                maquinaria_rows = _todo.get("maquinaria") or []
+                _acts_base = (
+                    [ACT_SUBTITULO + "ACTIVIDADES DIURNAS:"] + (_acts_base or ["Sin actividades"])
+                    + [ACT_SUBTITULO + "ACTIVIDADES NOCTURNAS:"]
+                    + (actividades_noche_by_subtramo.get(subtramo_id) or ["Sin actividades"]))
+                _hay_dia, _noche = True, None
+                _noche_por_emitir.add(subtramo_id)
+            if es_intertramo and formato_ref:
+                _acts_base = _lineas_por_poste(_actividades_items_resumen, subtramo_id, nodes_by_id) or _acts_base
             _banda_actual[0] = "INFORMACIÓN PARTICULAR"
-            if _hay_dia:
+
+            def _hoja_dia():
                 _acts_sub = _acts_base or (["Sin actividades"] if (forzar or _con_turno) else [])
                 _indice_mark(f"sub:{subtramo_id}", f"Información particular · {subtramo_node.get('name') or 'Subtramo'}")
                 if es_intertramo:
@@ -42169,7 +42588,7 @@ async def export_reports_pptx(
                             break
                     _emit_recursos_continuacion_slides(
                         subtramo_node, (acceso_node.get("name") if acceso_node else None))
-            if _noche:
+            def _hoja_noche():
                 # Misma estación (mismo "ESTACIÓN N.", mismo nombre), segunda
                 # slide con SOLO lo capturado en el turno nocturno.
                 _indice_mark(f"sub-noche:{subtramo_id}",
@@ -42196,6 +42615,27 @@ async def export_reports_pptx(
                         break
                 _emit_recursos_continuacion_slides(
                     subtramo_node, (acceso_node.get("name") if acceso_node else None), TURNO_NOCTURNO_ETIQUETA)
+            if pt_norm == "diario" and _con_turnos and _noche:
+                # Como la referencia: nocturno (información, croquis y fotos) y luego diurno.
+                _sufijo_titulo[0] = _sufijo_turno(subtramo_id, True)
+                _hoja_noche()
+                _sufijo_titulo[0] = ""
+                _emit_lidar_estacion_slides(subtramo_id)
+                _emit_fotos_noche(subtramo_id)
+                if _hay_dia:
+                    _banda_actual[0] = "INFORMACIÓN PARTICULAR"
+                    _sufijo_titulo[0] = _sufijo_turno(subtramo_id, False)
+                    _hoja_dia()
+                    _sufijo_titulo[0] = ""
+            else:
+                if _hay_dia:
+                    _hoja_dia()
+                if _noche:
+                    _hoja_noche()
+            if es_semanal:
+                if es_intertramo:
+                    _emit_semaforo_intertramo(subtramo_id)
+                _emit_act_part_frente(subtramo_id)
 
         # Frentes (Estación/Intertramo) SIN ningún reporte en el período: se
         # imprimen igual, con "Sin actividad", en su lugar del orden del árbol
@@ -42366,7 +42806,7 @@ async def export_reports_pptx(
             # del Área (con ícono) arriba de la 1ª columna, encabezados en
             # negritas negras y viñetas justificadas.
             con_membrete = tpl_master_slide is not None
-            RF_COLS = 3
+            RF_COLS = 2 if es_semanal else 3
             RF_PAD = Cm(0.35)
             RF_FONT = 12
             RF_LINE = int(RF_FONT * 1.2 * 12700)
@@ -42418,7 +42858,7 @@ async def export_reports_pptx(
                     if not con_membrete:
                         add_text(slide, Cm(1.5), TOP_MARGIN, SW - Cm(3.0), Cm(1.3), "ACTIVIDADES GENERALES",
                                  size=26, bold=True, color=READABLE_BRAND_RGB, align=PP_ALIGN.CENTER)
-                    for ci in range(1, RF_COLS):
+                    for ci in range(1, 1 if es_semanal else RF_COLS):
                         ln = slide.shapes.add_connector(1, rf_col_w * ci, int(rf_band_h), rf_col_w * ci, int(rf_bottom))
                         ln.line.color.rgb = PRGBColor(*READABLE_BRAND_RGB)
                         ln.line.width = Pt(2.25)
@@ -42437,7 +42877,8 @@ async def export_reports_pptx(
                             run.text = texto
                             run.font.size = Pt(RF_FONT)
                             run.font.bold = tipo == "h"
-                            run.font.color.rgb = PRGBColor(*WF_TEXT_RGB)
+                            run.font.color.rgb = (PRGBColor(0x1F, 0x38, 0x64) if es_semanal and tipo == "h"
+                                                  else PRGBColor(*WF_TEXT_RGB))
                             par.space_after = Pt(3 + (RF_FONT if grp.get("supervision") else 0))
                             if tipo == "h" and k > 0:
                                 par.space_before = Pt(16)
@@ -42701,7 +43142,8 @@ async def export_reports_pptx(
         for n in leaf_nodes:
             n_subtramo_id = _subtramo_id_for(n["id"], nodes_by_id)
             if current_subtramo_id is not None and n_subtramo_id != current_subtramo_id:
-                # Cierra el frente anterior con su Vuelo LiDAR.
+                # Cierra el frente anterior (fotos nocturnas del semanal, Vuelo LiDAR).
+                _cerrar_noche_pendiente()
                 _emit_lidar_estacion_slides(current_subtramo_id)
             current_subtramo_id = n_subtramo_id
 
@@ -42720,11 +43162,11 @@ async def export_reports_pptx(
             any_data = True
             # El resumen del frente abre su bloque (antes cerraba): resumen →
             # todo lo ocurrido → Vuelo LiDAR. Un frente ya impreso no repite.
-            # Diario (formato de referencia): información particular → croquis
-            # → fotos. En los demás informes el croquis cierra el bloque.
-            _emit_subtramo_summary_slide(n_subtramo_id, con_lidar=pt_norm == "diario")
+            # Formato de referencia: información particular → croquis → fotos.
+            # En los demás informes el croquis cierra el bloque.
+            _emit_subtramo_summary_slide(n_subtramo_id, con_lidar=formato_ref)
             node_path = path_cache.get(n["id"]) or n.get("name", "")
-            _titulo_est_fotos = _titulo_ref(nodes_by_id.get(n_subtramo_id) or {"id": n_subtramo_id})
+            _titulo_est_fotos = _titulo_fotos(n_subtramo_id)
 
             # SIN portadilla por nodo (a pedido del usuario, igual que en el PDF
             # desde 77b5000): el nodo ya no imprime su propia diapositiva de
@@ -42757,6 +43199,7 @@ async def export_reports_pptx(
             for r in node_reps_all:
                 reps_by_area_all.setdefault(_bucket_key_for_report_slides(r), []).append(r)
             _sorted_area_ids = _orden_areas_informe(reps_by_area_all.keys())
+            _fotos_del_nodo: list = []
             for _area_i, bkey in enumerate(_sorted_area_ids):
                 area_reps = reps_by_area.get(bkey) or []  # narrativa: puede venir vacía (sin fotos)
                 area_reps_all = reps_by_area_all[bkey]
@@ -42793,39 +43236,22 @@ async def export_reports_pptx(
                 )
                 _emit_actividades_area_slides(area_name, node_path, _resumen_actividades)
 
-                # --- Slides ejecutivas: 2 FOTOS por slide -----------------
-                # TOPE ESTRICTO: cada reporte emite UNA sola slide con
-                # máximo 2 fotos (las 2 primeras). Con captions individuales
-                # por foto (`photo_captions[i]`), fallback a la observación
-                # general si el caption individual está vacío.
-                for _r in area_reps:
-                    _indice_mark(f"rep:{_r.get('id')}", _indice_titulo_reporte(_r))
-                    _all_imgs = _r.get("images") or []
-                    _imgs = _all_imgs  # todas las fotos, una slide por cada pareja
-                    _general_obs = (
-                        _r.get("observaciones") or _r.get("notes") or ""
-                    ).strip() or (_r.get("incidencias") or "").strip() or "—"
-                    _caps = _r.get("photo_captions") or []
-                    def _cap_at(idx: int) -> str:
-                        if idx < len(_caps):
-                            _c = (_caps[idx] or "").strip()
-                            if _c:
-                                return _c
-                        return _general_obs
-                    if not _imgs:
-                        # Reporte sin fotos → 1 slide con placeholder + obs.
-                        _pair_slide([(None, _general_obs), None], _titulo_est_fotos)
-                        continue
-                    # Una slide por cada pareja de fotos (1-2, 3-4, 5-6…).
-                    for _ini in range(0, len(_imgs), 2):
-                        _pair: list = [(_imgs[_j], _cap_at(_j)) for _j in range(_ini, min(_ini + 2, len(_imgs)))]
-                        while len(_pair) < 2:
-                            _pair.append(None)
-                        _pair_slide(_pair, _titulo_est_fotos)
+                # --- Láminas de fotos (2 por lámina) -----------------------
+                if n_subtramo_id in _sids_turnos:  # las nocturnas van con su turno
+                    area_reps = [r for r in area_reps if r.get("id") not in _ids_noche]
+                if indice_cfg["portadillas_area"]:
+                    _emit_fotos(area_reps, _titulo_est_fotos, f"{n['id']}:{area_name}", f"{node_path} · {area_name}")
+                else:
+                    _fotos_del_nodo.extend(area_reps)
+            if _fotos_del_nodo:  # sin portadillas, las fotos del nodo van juntas
+                _emit_fotos(_fotos_del_nodo, _titulo_est_fotos, n["id"], node_path)
 
+        _cerrar_noche_pendiente()
         _emit_lidar_estacion_slides(current_subtramo_id)
         if any_data:
             _emit_frentes_sin_actividad(None)
+        for _sid_ap in list(act_part_por_frente):  # frentes sin hoja en el informe
+            _emit_act_part_frente(_sid_ap)
 
         # === ÁREAS SIN REPORTES: ver nota equivalente en export_reports_pdf
         # — Actividades Generales curadas (hub) cuyo bucket de Área nunca
@@ -42902,7 +43328,8 @@ async def export_reports_pptx(
             )
             add_text(
                 tpl_cover_slide, _cx_left, _cy_top + Cm(3.4), _cw_full, Cm(1.8),
-                _fecha_portada_larga(start_dt, end_dt), size=36, bold=True,
+                _fecha_portada_semanal(start_dt, end_dt) if es_semanal else _fecha_portada_larga(start_dt, end_dt),
+                size=32 if es_semanal else 36, bold=True,
                 color=COVER_TEXT_COLOR, align=PP_ALIGN.LEFT,
             )
             add_text(
