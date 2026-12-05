@@ -1,5 +1,19 @@
-import { conEtapa, etapaDe, sinEtapa } from '../etapaFoto';
+import { conEtapa, esAreaSeguridad, etapaDe, sinEtapa } from '../etapaFoto';
 import { buildReportShareText } from '../reportText';
+
+describe('esAreaSeguridad', () => {
+  const proyecto = { modulos_areas: { seguridad_higiene: 'a1' } };
+
+  it('reconoce al área dueña del módulo o con Seguridad en el nombre', () => {
+    expect(esAreaSeguridad(proyecto, 'a1', 'HSE')).toBe(true);
+    expect(esAreaSeguridad(null, 'a2', 'Seguridad e Higiene')).toBe(true);
+  });
+
+  it('no la muestra a otras áreas ni a quien no tiene área', () => {
+    expect(esAreaSeguridad(proyecto, 'a2', 'Calidad')).toBe(false);
+    expect(esAreaSeguridad(proyecto, null, null)).toBe(false);
+  });
+});
 
 describe('control correctivo', () => {
   it('guarda y quita la etapa sin perder lo escrito', () => {

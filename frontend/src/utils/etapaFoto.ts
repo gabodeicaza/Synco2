@@ -18,3 +18,14 @@ export function conEtapa(descripcion: string, etapa: EtapaFoto | null): string {
   if (!etapa) return descripcion;
   return descripcion ? `${etapa}: ${descripcion}` : etapa;
 }
+
+/** El control correctivo es solo para Seguridad: el área que tiene asignado el módulo
+ *  Seguridad e Higiene o cuyo nombre dice "Seguridad". */
+export function esAreaSeguridad(
+  project: { modulos_areas?: Record<string, string> | null } | null | undefined,
+  areaId: string | null | undefined,
+  areaNombre: string | null | undefined,
+): boolean {
+  const duena = project?.modulos_areas?.seguridad_higiene;
+  return (!!duena && duena === areaId) || /seguridad/i.test(areaNombre || '');
+}

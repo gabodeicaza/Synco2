@@ -7,7 +7,7 @@ import {
 import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { conEtapa, ETAPAS_FOTO, etapaDe, sinEtapa } from '@/src/utils/etapaFoto';
+import { conEtapa, esAreaSeguridad, ETAPAS_FOTO,etapaDe, sinEtapa } from '@/src/utils/etapaFoto';
 import { pickPhotoDataUrl, pickPhotosDataUrls, recoverPendingPhoto } from '@/src/utils/photoPicker';
 import * as Location from 'expo-location';
 import * as Clipboard from 'expo-clipboard';
@@ -135,6 +135,7 @@ export default function NewReportScreen() {
   const hayCorrectivo = capturaActividades && actividadesValidas.some((a) => a.correctivo);
   const capturaObservaciones = areaConfig?.captura_observaciones !== false;
   const camposArea = areaConfig?.campos_extra || [];
+  const esSeguridad = esAreaSeguridad(project, user?.area_id, areaConfig?.name || user?.area);
   const [images, setImages] = useState<string[]>([]);
   const [captions, setCaptions] = useState<string[]>(['', '']);
   const setCaption = (idx: number, valor: string) =>
@@ -914,15 +915,17 @@ export default function NewReportScreen() {
                   </TouchableOpacity>
                 )}
               </View>
-              <TouchableOpacity
-                accessibilityRole="checkbox"
-                accessibilityState={{ checked: !!a.correctivo }}
-                onPress={() => updateActividad(a.id, a.correctivo ? { correctivo: false } : { correctivo: true, gravedad: 'verde' })}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, marginBottom: 8 }}
-              >
-                <Ionicons name={a.correctivo ? 'checkbox' : 'square-outline'} size={20} color="#16A34A" />
-                <Text style={{ flex: 1, fontSize: 12, color: colors.textMuted }}>Control correctivo (desviación ya atendida)</Text>
-              </TouchableOpacity>
+              {(esSeguridad || a.correctivo) && (
+                <TouchableOpacity
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: !!a.correctivo }}
+                  onPress={() => updateActividad(a.id, a.correctivo ? { correctivo: false } : { correctivo: true, gravedad: 'verde' })}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, marginBottom: 8 }}
+                >
+                  <Ionicons name={a.correctivo ? 'checkbox' : 'square-outline'} size={20} color="#16A34A" />
+                  <Text style={{ flex: 1, fontSize: 12, color: colors.textMuted }}>Control correctivo (desviación ya atendida)</Text>
+                </TouchableOpacity>
+              )}
               <EnvioModulos
                 envios={a.envios || []}
                 destinos={destinosEnvio}
